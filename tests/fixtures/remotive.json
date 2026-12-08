@@ -1,0 +1,71 @@
+{
+ "00-warning": "Remotive main domain moved to remotive.com ! Please make your API calls on remotive.com/api/remote-jobs instead of remotive.io now ;) Legacy endpoint remotive.io/api/remote-jobs will be terminated in June 2022. Thank you!",
+ "0-legal-notice": "Legal warning - Hey, thanks for using Remotive's API, we appreciate it! Please note that API documentation and access is granted so that developers can share our jobs further. Please do not submit Remotive jobs to third Party websites, including but not limited to: Jooble, Neuvoo, Google Jobs, LinkedIn Jobs. Please link back to the URL found on Remotive AND mention Remotive as a source in order to Remotive to get traffic from your listing. If you don't do that, we'll terminate your API access, sorry! Jobs displayed are delayed by 24 hours, the goal being that jobs are attributed to Remotive on various platforms. Displaying our jobs in order to collect signups/email addresses to show a listing constitutes a breach of our terms of services. We offer a private, paid-for API, please email us at hello(at)remotive(dot)io for more information (starting budget is $5k/mo). Please find out terms of services on https://remotive.com/api-documentation. Please note that there is absolutely no need to request Remotive Job data too frequently. Typically, you only need to GET Remotive job data through this API a couple of times a day (we advise max. 4 times a day). Our data is not changing much faster than that anyway. Note that excessive requests will be blocked. Many thanks (Rodolphe & the Remotive team!)",
+ "job-count": 15,
+ "total-job-count": 15,
+ "jobs": [
+  {
+   "id": 2091045,
+   "url": "https://remotive.com/remote-jobs/information-technology/tier-iii-service-desk-engineer-2091045",
+   "title": "Tier III Service Desk Engineer",
+   "company_name": "Unio Digital",
+   "company_logo": "https://remotive.com/job/2091045/logo",
+   "category": "Information Technology",
+   "tags": [
+    "azure",
+    "cisco",
+    "security",
+    "video",
+    "documentation",
+    "hardware",
+    "helpdesk",
+    "onboarding",
+    "MSP",
+    "ticketing",
+    "Microsoft 365",
+    "IT systems"
+   ],
+   "job_type": "full_time",
+   "publication_date": "2026-12-07T01:10:52",
+   "candidate_required_location": "Worldwide",
+   "salary": "",
+   "description": "<p class=\"MsoNormal\" style=\"margin: 0in 0in 8pt; line-height: 15.6933px; color: #000000;\">Uni\u00f3 Digital is an Arizona-based managed service provider (MSP) delivering Managed IT Services, Low Voltage Cabling, Access Control, Video Surveillance, and Intrusion Services. We believe technology should be intuitive, not intimidating.</p>\n<p>\u00a0</p>\n<p class=\"MsoNormal\" style=\"margin: 0in 0in 8pt; line-heigh",
+   "company_logo_url": "https://remotive.com/job/2091045/logo"
+  },
+  {
+   "id": 2091168,
+   "url": "https://remotive.com/remote-jobs/customer-service/us-remote-patient-care-advocate-customer-service-2091168",
+   "title": "US Remote Patient Care Advocate (Customer Service)",
+   "company_name": "VXI Global Solutions",
+   "company_logo": "https://remotive.com/job/2091168/logo",
+   "category": "Customer Service",
+   "tags": [
+    "healthcare",
+    "insurance"
+   ],
+   "job_type": "full_time",
+   "publication_date": "2026-12-05T15:00:35",
+   "candidate_required_location": "USA",
+   "salary": "$25k - $35k",
+   "description": "<p style=\"margin: 0px; padding: 0px; border-style: none; font-variant-numeric: inherit; font-variant-east-asian: inherit; font-variant-alternates: inherit; font-variant-position: inherit; font-variant-emoji: inherit; font-stretch: inherit; line-height: inherit;  font-optical-sizing: inherit;  font-kerning: inherit; font-feature-settings: inherit; font-variation-settings: inherit; font-language-ove",
+   "company_logo_url": "https://remotive.com/job/2091168/logo"
+  },
+  {
+   "id": 1185979,
+   "url": "https://remotive.com/remote-jobs/writing/freelance-writer-1185979",
+   "title": "Freelance Writer",
+   "company_name": "IAPWE",
+   "company_logo": "https://remotive.com/job/1185979/logo",
+   "category": "Writing",
+   "tags": [
+    "REST"
+   ],
+   "job_type": "freelance",
+   "publication_date": "2026-12-04T16:53:08",
+   "candidate_required_location": "Worldwide",
+   "salary": "$50-$75 /hour",
+   "description": "<p class=\"p1\" style=\"font-variant-numeric: normal; font-variant-east-asian: normal; font-stretch: normal; line-height: normal; color: #000000;\">Our organization is seeking content writers to create articles and blog posts on a variety of topics.</p>\n<p class=\"p1\" style=\"font-variant-numeric: normal; font-variant-east-asian: normal; font-stretch: normal; line-height: normal; color: #000000;\">\u00a0</p>\n",
+   "company_logo_url": "https://remotive.com/job/1185979/logo"
+  }
+ ]
+}

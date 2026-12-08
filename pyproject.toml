@@ -1,0 +1,32 @@
+[project]
+name = "jobagent"
+version = "0.1.0"
+description = "Discover, score and tailor applications for SDET/QA roles. A human applies."
+requires-python = ">=3.10"
+dependencies = [
+    "requests>=2.32",
+    "pyyaml>=6.0",
+    "python-docx>=1.1",
+]
+
+[project.optional-dependencies]
+claude = ["anthropic>=1.0"]
+dev = ["pytest>=8.3", "ruff>=0.8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "BLE", "RUF100"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["jobagent"]

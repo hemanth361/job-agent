@@ -1,0 +1,118 @@
+"""discover -> filter -> score -> tailor -> digest. The human applies.
+
+Auto-apply is deliberately absent: the brief's decision is human-in-the-loop first,
+and LinkedIn auto-apply is never allowed.
+"""
+from __future__ import annotations
+
+import csv
+import logging
+from datetime import date
+from functools import lru_cache
+from pathlib import Path
+
+import requests
+import yaml
+
+from jobagent import scoring, sources, tailor
+from jobagent.llm import LLMChain
+from jobagent.models import Job
+
+log = logging.getLogger(__name__)
+TRACKER_FIELDS = ["date", "key", "company", "role", "url", "source", "score", "remote", "status", "notes"]
+
+
+def load_profile(path: Path) -> dict:
+    profile = yaml.safe_load(path.read_text(encoding="utf-8"))
+    prefs = profile.setdefault("preferences", {})
+    # Skills the scorer credits him with = vocabulary terms found anywhere in his resume.
+    prefs.setdefault("skill_keys", sorted(scoring.detect_skills(yaml.safe_dump(profile))))
+    return profile
+
+
+@lru_cache(maxsize=64)
+def repo_exists(url: str) -> bool:
+    """Only list GitHub repos a recruiter can actually open."""
+    if not url:
+        return False
+    try:
+        return requests.head(url if url.startswith("http") else f"https://{url}",
+                             allow_redirects=True, timeout=10).status_code == 200
+    except requests.RequestException:
+        return False
+
+
+def short_location(loc: str) -> str:
+    parts = [p.strip() for p in loc.split(",") if p.strip()]
+    if len(parts) <= 3:
+        return loc
+    india = " incl. India" if any(p.lower() == "india" for p in parts) else ""
+    return f"Remote, {len(parts)} countries{india}"
+
+
+class Tracker:
+    def __init__(self, path: Path):
+        self.path = path
+        self.rows: list[dict] = []
+        if path.exists():
+            with path.open(newline="", encoding="utf-8") as f:
+                self.rows = list(csv.DictReader(f))
+
+    def seen(self, job: Job) -> bool:
+        return any(r["key"] == job.key for r in self.rows)
+
+    def add(self, job: Job, status: str, notes: str = "") -> None:
+        self.rows.append({"date": date.today().isoformat(), "key": job.key, "company": job.company,
+                          "role": job.title, "url": job.url, "source": job.source, "score": job.score,
+                          "remote": "yes" if job.remote else "no", "status": status, "notes": notes})
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=TRACKER_FIELDS)
+            w.writeheader()
+            w.writerows(self.rows)
+
+
+def run(profile_path: Path, out_dir: Path, jobs: list[Job] | None = None, chain: LLMChain | None = None,
+        tailor_at: float = 70, priority_at: float = 80, repo_ok=repo_exists, limit: int = 30) -> Path:
+    profile = load_profile(profile_path)
+    prefs = profile["preferences"]
+    tracker = Tracker(out_dir / "tracker.csv")
+    if jobs is None:
+        jobs = sources.discover(prefs.get("queries", ["qa automation", "sdet"]))
+
+    fresh = [j for j in jobs if scoring.is_relevant(j) and not tracker.seen(j)]
+    ranked = sorted((scoring.score(j, profile) for j in fresh), key=lambda j: -j.score)[:limit]
+
+    today = out_dir / date.today().isoformat()
+    n_tailor = sum(j.score >= tailor_at for j in ranked)
+    n_priority = sum(j.score >= priority_at for j in ranked)
+    lines = [f"# Job digest {date.today().isoformat()}", "",
+             f"Found {len(jobs)} · relevant & new {len(fresh)} · ≥{tailor_at:g}: {n_tailor} · "
+             f"≥{priority_at:g}: {n_priority}",
+             "", "| # | Score | Role | Company | Location | Source | Resume |", "|---|---|---|---|---|---|---|"]
+    notes = []
+    for i, job in enumerate(ranked, 1):
+        resume = ""
+        if job.score >= tailor_at:
+            plan = tailor.tailor(profile, job, chain, repo_ok)
+            path = tailor.render_docx(profile, plan, today / job.slug / "resume.docx")
+            resume = f"[docx]({path.relative_to(out_dir).as_posix()})"
+            if plan.violations:
+                notes.append(f"- **{job.company}**: fact guard reverted {len(plan.violations)} change(s): "
+                             + "; ".join(plan.violations[:5]))
+            tracker.add(job, "tailored", f"by {plan.provider}")
+        else:
+            tracker.add(job, "scored")
+        star = " ⭐" if job.score >= priority_at else ""
+        lines.append(f"| {i} | {job.score:g}{star} | [{job.title}]({job.url}) | {job.company} | "
+                     f"{short_location(job.location)} | {job.source} | {resume} |")
+    if notes:
+        lines += ["", "## Fact guard", *notes]
+    lines += ["", "Apply yourself from each link (no auto-apply). Sources: RemoteOK, Remotive, Himalayas."]
+    tracker.save()
+    today.mkdir(parents=True, exist_ok=True)
+    digest = today / "digest.md"
+    digest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return digest

@@ -1,0 +1,46 @@
+# Example profile. Copy to profile.yaml (git-ignored) and fill in your own facts.
+# The tailor may only reorder/reword what is written here; it can never add to it.
+name: Alex Example
+headline: Senior SDET | Python · Playwright · API · CI/CD
+contact:
+  location: Pune, India
+  email: alex@example.com
+  phone: ""
+  linkedin: linkedin.com/in/alex-example
+  github: github.com/alex-example
+summary: >-
+  Senior SDET with 5 years building Python test automation. Cut regression from
+  3 days to 4 hours with a Pytest framework built from scratch.
+skills:
+  Languages: [Python, SQL, Bash]
+  Test automation: [Pytest, Playwright, Selenium WebDriver]
+  API & backend: [REST API automation, Postman, PostgreSQL]
+  CI/CD & cloud: [Jenkins, GitHub Actions, Docker, Kubernetes]
+  Performance: [JMeter, k6]
+experience:
+  - company: Example Corp
+    location: Pune, India
+    dates: Jan 2021 – Present
+    roles: ["Senior SDET, Jan 2024 – Present"]
+    bullets:
+      - id: framework
+        text: Built a Python + Pytest framework that cut regression from 3 days to 4 hours.
+      - id: api
+        text: Automated REST API tests for 20+ microservices with JSON schema validation.
+      - id: perf
+        text: Ran JMeter load tests that cut p95 latency by 21% after fixes.
+projects:
+  - id: qualitygate
+    name: QualityGate
+    stack: Python, Pytest, Playwright, Pact, k6
+    repo: github.com/alex-example/qualitygate
+    text: Layered UI, API, contract and load tests against a 4-service demo shop.
+education: ["B.Tech, Example University, 2020"]
+certifications: ["ISTQB CTFL"]
+achievements: []
+preferences:
+  years_experience: 5
+  min_salary_usd: 30000
+  cities: [Bangalore, Hyderabad, Pune, Chennai, Noida, Gurgaon, Delhi, Mumbai]
+  queries: [qa automation, sdet, test automation, quality engineer]
+  boost_companies: []   # e.g. recently funded startups you want ranked higher
