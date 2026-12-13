@@ -1,0 +1,66 @@
+[
+ {
+  "id": "ec11cca8-6c38-4ab0-bf5d-7f1d20e3caee",
+  "text": "Lead SDET - Performance Testing",
+  "hostedUrl": "https://jobs.lever.co/gohighlevel/ec11cca8-6c38-4ab0-bf5d-7f1d20e3caee",
+  "categories": {
+   "commitment": "Employee India",
+   "department": "Engineering",
+   "location": "India",
+   "team": "SDET",
+   "allLocations": [
+    "India"
+   ]
+  },
+  "country": "IN",
+  "workplaceType": "remote",
+  "createdAt": 1793684106315,
+  "description": "<div><strong>About HighLevel:</strong><br aria-hidden=\"true\">HighLevel is the AI-powered business operating system that has served about 1 million businesses worldwide. We started in 2018 with one conviction: help small businesses get more customers and make more money. That conviction hasn’t change",
+  "lists": [
+   {
+    "text": "About the Role:",
+    "content": "<div>HighLevel is hiring a Lead SDET with 8+ years of experience to own the performance, scalability and reliability of our products. This is a technical lead role on the SDET platform team: an individual contributor with no direct reports, working with product-team SDETs, developers, DevOps and infrastructure teams across every product team. You will set the performance direction, build the shared tooling other SDETs adopt, and use performance data to influence architecture and release decision"
+   },
+   {
+    "text": "Responsibilities:",
+    "content": "\n<li>Build and evolve a shared performance testing framework and production-like&nbsp;environments (Kubernetes, cloud, test data) that product-team SDETs adopt</li>\n<li>Integrate performance checks into CI/CD with agreed thresholds, and publish trend&nbsp;reports that engineering leaders use for release decisions</li>\n<li>Define the performance strategy and roadmap, including SLIs, SLOs and baselines for&nbsp;critical services, prioritized by customer impact and risk</li>\n<li>Model workloads fro"
+   },
+   {
+    "text": "Requirements:",
+    "content": "\n<li>8+ years in performance, scalability or reliability engineering or testing, with examples&nbsp;of measurable impact on production-scale distributed systems</li>\n<li>Deep hands-on experience with JMeter, k6, Gatling or Locust, including realistic workload modeling and distributed load generation, and strong programming skills in Python, JavaScript/TypeScript or Java</li>\n<li>Experience using observability tooling (for example New Relic, Prometheus/Grafana,&nbsp;OpenTelemetry) to isolate root"
+   },
+   {
+    "text": "Nice to Have:",
+    "content": "\n<li>Runtime profiling and thread or heap analysis on the JVM or Node.js (GC behavior, event-loop lag)</li>\n<li>Frontend performance experience: Core Web Vitals, Lighthouse, real user monitoring</li>\n<li>Experience applying AI-assisted tooling to test design or result analysis</li>\n<li>Experience with NoSQL or search datastores and message brokers at scale</li>\n<li>Chaos or resilience testing, and safe testing in production (canaries, shadow traffic)</li>\n"
+   }
+  ]
+ },
+ {
+  "id": "fafd6f57-0ea3-462f-a1a8-50eb5e100ea5",
+  "text": "SDET II",
+  "hostedUrl": "https://jobs.lever.co/netomi/fafd6f57-0ea3-462f-a1a8-50eb5e100ea5",
+  "categories": {
+   "commitment": "Full Time - Remote",
+   "department": "Global Services & Delivery",
+   "location": "Gurugram",
+   "team": "CS QA Engineering",
+   "allLocations": [
+    "Gurugram"
+   ]
+  },
+  "country": "IN",
+  "workplaceType": "remote",
+  "createdAt": 1796653285131,
+  "description": "<div><strong style=\"font-size: 15px;\">About the Company:</strong></div>\n<div><span style=\"font-size: 15px;\">Netomi is the leading agentic AI platform for enterprise customer experience. We work with the largest global brands like Delta Airlines, MetLife, United, and others to enable agentic automati",
+  "lists": [
+   {
+    "text": "Responsibilities",
+    "content": "\n<li>Testing of AI based conversational products</li>\n<li>Monitoring and improving quality assurance process ensuring any agreed-upon standards and procedures are followed</li>\n<li>Providing a high level of data quality awareness across multiple teams</li>\n<li>Evaluating and identifying where enhancements in accuracy of models are required</li>\n<li>Detailed testing feedback preparation to help the team to improve AI models</li>\n"
+   },
+   {
+    "text": "Requirements",
+    "content": "\n<li>A good focus on delivering high-quality products and a passion for learning new technologies.</li>\n<li>Should have a passion for Manual &amp; Automation Testing, Test Planning, Test Cases, Preparation, and Execution.</li>\n<li>Should have experience in API testing and scripting languages, like Java/Python.</li>\n<li>Hands-on experience in Test Automation Framework implementations in Enterprise software environments with open-source tools such as Selenium, TestNG/JUnit, Rest Assured etc.</li>\n"
+   }
+  ]
+ }
+]

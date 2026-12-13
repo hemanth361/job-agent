@@ -1,0 +1,104 @@
+{
+ "jobs": [
+  {
+   "id": "f7de4819-e7aa-4dfb-9acd-8b81ad8caf2c",
+   "title": "Frontend Engineer, AI Observability & Evals Platform ",
+   "location": "San Francisco, CA",
+   "secondaryLocations": [
+    {
+     "location": "Boston, MA",
+     "address": {
+      "postalAddress": {
+       "addressRegion": "MA",
+       "addressCountry": "United States",
+       "addressLocality": "Cambridge"
+      }
+     }
+    },
+    {
+     "location": "New York, NY",
+     "address": {
+      "postalAddress": {
+       "addressRegion": "New York",
+       "addressCountry": "United States",
+       "addressLocality": "New York"
+      }
+     }
+    }
+   ],
+   "publishedAt": "2026-08-12T01:29:10.739+00:00",
+   "isListed": true,
+   "isRemote": false,
+   "workplaceType": "OnSite",
+   "jobUrl": "https://jobs.ashbyhq.com/langchain/f7de4819-e7aa-4dfb-9acd-8b81ad8caf2c",
+   "descriptionHtml": "<h1><strong>About Us</strong></h1><p style=\"min-height:1.5em\">At LangChain, our mission is to enable every company to own its intelligence. We believe agents will transform how companies operate, and we're building the foundation to make that future possible. Our open-source harnesses and LangSmith platform give developers and enterprises the infrastructure to run, improve, and govern agents at scale.</p><p style=\"min-height:1.5em\">We've raised $460M to date, with our most recent funding round v",
+   "compensation": {
+    "compensationTierSummary": "$160K – $195K • Offers Equity",
+    "scrapeableCompensationSalarySummary": "$160K - $195K",
+    "compensationTiers": [
+     {
+      "id": "65186203-6e08-41c9-9190-82f6001e8400",
+      "tierSummary": "$160K – $195K • Offers Equity",
+      "title": null,
+      "additionalInformation": null,
+      "components": [
+       {
+        "id": "4c6087c7-1940-42ca-8783-7ed84e7b1b57",
+        "summary": "Offers Equity",
+        "compensationType": "EquityPercentage",
+        "interval": "NONE",
+        "currencyCode": null,
+        "minValue": null,
+        "maxValue": null
+       },
+       {
+        "id": "c49921e9-e197-4e94-8b45-872935150f29",
+        "summary": "$160K – $195K",
+        "compensationType": "Salary",
+        "interval": "1 YEAR",
+        "currencyCode": "USD",
+        "minValue": 160000,
+        "maxValue": 195000
+       }
+      ]
+     }
+    ],
+    "summaryComponents": [
+     {
+      "compensationType": "EquityPercentage",
+      "interval": "NONE",
+      "currencyCode": null,
+      "minValue": null,
+      "maxValue": null
+     },
+     {
+      "compensationType": "Salary",
+      "interval": "1 YEAR",
+      "currencyCode": "USD",
+      "minValue": 160000,
+      "maxValue": 195000
+     }
+    ]
+   }
+  },
+  {
+   "id": "949f4fcd-0b39-4ec1-8748-c73504946cb5",
+   "title": "SDET 3",
+   "location": "India",
+   "secondaryLocations": [],
+   "publishedAt": "2026-10-23T08:07:44.848+00:00",
+   "isListed": true,
+   "isRemote": true,
+   "workplaceType": "Remote",
+   "jobUrl": "https://jobs.ashbyhq.com/bidgely-inc/949f4fcd-0b39-4ec1-8748-c73504946cb5",
+   "descriptionHtml": "<h2><strong>About Bidgely</strong></h2><p style=\"min-height:1.5em\">Bidgely is a Silicon Valley AI company transforming how utilities and their customers understand and manage energy. The UtilityAI platform turns smart-meter data into appliance-level insights, and Agentic CX brings GenAI assistants to utility chat, voice IVR and customer service. Leading utilities across North America, Europe and Asia rely on Bidgely, and the Bengaluru engineering center is a certified Great Place to Work.</p><h2",
+   "compensation": {
+    "compensationTierSummary": null,
+    "scrapeableCompensationSalarySummary": null,
+    "compensationTiers": [],
+    "summaryComponents": []
+   }
+  }
+ ],
+ "apiVersion": "1"
+}

@@ -13,11 +13,14 @@ import html
 import logging
 import re
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 import requests
 
 from jobagent.models import Job
+from jobagent.scoring import location_blocked, mentions_india
 
 log = logging.getLogger(__name__)
 UA = "jobagent/0.1 (+https://github.com/hemanth361/job-agent)"
@@ -81,6 +84,61 @@ def parse_himalayas(payload: dict) -> list[Job]:
     return jobs
 
 
+# Company career pages, via the public JSON APIs their applicant tracking systems publish.
+
+def parse_greenhouse(payload: dict, company: str) -> list[Job]:
+    jobs = []
+    for j in payload.get("jobs", []):
+        location = (j.get("location") or {}).get("name") or ""
+        jobs.append(Job(  # not the payload's `company_name`: that is the board's title, "Rubrik Job Board"
+            source="Greenhouse", title=j["title"].strip(), company=company,
+            url=j["absolute_url"],
+            description=_text(html.unescape(j.get("content") or "")),  # the API escapes its HTML twice
+            location=location, remote="remote" in location.lower(), posted_at=_dt(j.get("first_published")),
+        ))
+    return jobs
+
+
+def parse_lever(payload: list[dict], company: str) -> list[Job]:
+    jobs = []
+    for j in payload:
+        cats = j.get("categories") or {}
+        location = "; ".join(cats.get("allLocations") or [cats.get("location") or ""])
+        if j.get("country") == "IN" and not mentions_india(location):
+            location = f"{location}, India".lstrip(", ")
+        # Requirements live in `lists`, not in the description: without them skills can't be scored.
+        sections = [f"{s.get('text', '')} {s.get('content', '')}" for s in j.get("lists") or []]
+        pay = j.get("salaryRange") or {}
+        yearly = pay.get("interval") == "per-year-salary"
+        jobs.append(Job(
+            source="Lever", title=j["text"].strip(), company=company, url=j["hostedUrl"],
+            description=_text(" ".join([j.get("description") or "", *sections, j.get("additional") or ""])),
+            location=location, remote=j.get("workplaceType") == "remote",
+            salary_min=pay.get("min") if yearly else None, salary_max=pay.get("max") if yearly else None,
+            currency=(pay.get("currency") or "") if yearly else "",
+            posted_at=_dt(j["createdAt"] / 1000) if j.get("createdAt") else None,  # milliseconds
+        ))
+    return jobs
+
+
+def parse_ashby(payload: dict, company: str) -> list[Job]:
+    jobs = []
+    for j in payload.get("jobs", []):
+        if not j.get("isListed", True):
+            continue
+        places = [j.get("location") or "", *(s.get("location") or "" for s in j.get("secondaryLocations") or [])]
+        components = (j.get("compensation") or {}).get("summaryComponents") or []
+        pay = next((c for c in components
+                    if c.get("compensationType") == "Salary" and c.get("interval") == "1 YEAR"), {})
+        jobs.append(Job(
+            source="Ashby", title=j["title"].strip(), company=company, url=j["jobUrl"],
+            description=_text(j.get("descriptionHtml")), location="; ".join(p for p in places if p),
+            remote=bool(j.get("isRemote")), salary_min=pay.get("minValue"), salary_max=pay.get("maxValue"),
+            currency=pay.get("currencyCode") or "", posted_at=_dt(j.get("publishedAt")),
+        ))
+    return jobs
+
+
 # ---- fetchers --------------------------------------------------------------------------
 
 def _get(url: str, **params):
@@ -115,8 +173,58 @@ SOURCES: dict[str, Callable[[Iterable[str]], list[Job]]] = {
 }
 
 
-def discover(queries: list[str], names: Iterable[str] | None = None) -> list[Job]:
-    """Fetch from every source; one broken source never stops the run."""
+# ATS -> (board URL, query parameters, parser)
+ATS: dict[str, tuple[str, dict, Callable[..., list[Job]]]] = {
+    "greenhouse": ("https://boards-api.greenhouse.io/v1/boards/{}/jobs", {"content": "true"}, parse_greenhouse),
+    "lever": ("https://api.lever.co/v0/postings/{}", {"mode": "json"}, parse_lever),
+    "ashby": ("https://api.ashbyhq.com/posting-api/job-board/{}", {"includeCompensation": "true"}, parse_ashby),
+}
+
+# Companies that hire software QA/SDET or AI-evaluation engineers in India, or build eval tooling.
+# Board id -> display name. Override with `preferences.boards` in the profile.
+DEFAULT_BOARDS: dict[str, dict[str, str]] = {
+    "greenhouse": {
+        "aidashinc": "AiDASH", "bitwarden": "Bitwarden", "commvault": "Commvault", "fivetran": "Fivetran",
+        "gitlab": "GitLab", "hackerrank": "HackerRank", "netskope": "Netskope", "newrelic": "New Relic",
+        "okta": "Okta", "rubrik": "Rubrik", "sumologic": "Sumo Logic", "truecaller": "Truecaller",
+        "zscaler": "Zscaler",
+    },
+    "lever": {
+        "coupa": "Coupa", "cred": "CRED", "fampay": "FamPay", "gohighlevel": "HighLevel", "meesho": "Meesho",
+        "mindtickle": "Mindtickle", "netomi": "Netomi", "neuron7": "Neuron7", "zeta": "Zeta",
+    },
+    "ashby": {
+        "atlan": "Atlan", "bidgely-inc": "Bidgely", "braintrust": "Braintrust", "composio": "Composio",
+        "langchain": "LangChain", "plane": "Plane", "sarvam": "Sarvam AI",
+    },
+}
+
+
+def fetch_boards(boards: dict[str, dict[str, str]]) -> list[Job]:
+    """Every open role on each company board. A board that fails is logged and skipped."""
+    unknown = set(boards) - set(ATS)
+    if unknown:  # a typo in the profile, not an outage: say so instead of silently finding nothing
+        raise ValueError(f"unknown ATS in boards: {', '.join(sorted(unknown))}; use {', '.join(ATS)}")
+
+    def one(target: tuple[str, str, str]) -> list[Job]:
+        ats, slug, company = target
+        url, params, parse = ATS[ats]
+        try:
+            return parse(_get(url.format(quote(slug, safe="")), **params), company)
+        except Exception as exc:  # noqa: BLE001 - company moved ATS, or the API drifted
+            log.warning("board %s/%s failed: %s", ats, slug, exc)
+            return []
+
+    targets = [(ats, slug, name) for ats, slugs in boards.items() for slug, name in (slugs or {}).items()]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        found = list(pool.map(one, targets))
+    log.info("company boards: %d jobs from %d of %d boards", sum(map(len, found)), sum(map(bool, found)), len(targets))
+    return [job for jobs in found for job in jobs]
+
+
+def discover(queries: list[str], names: Iterable[str] | None = None,
+             boards: dict[str, dict[str, str]] | None = None) -> list[Job]:
+    """Fetch from every source and company board; one that is broken never stops the run."""
     jobs: list[Job] = []
     for name in names if names is not None else list(SOURCES):
         try:
@@ -125,9 +233,11 @@ def discover(queries: list[str], names: Iterable[str] | None = None) -> list[Job
             jobs += found
         except Exception as exc:  # noqa: BLE001 - network/API drift: log and continue
             log.warning("source %s failed: %s", name, exc)
-    seen, unique = set(), []
+    jobs += fetch_boards(DEFAULT_BOARDS if boards is None else boards)
+    # Companies post one title once per city. Keep the copy he can take, not whichever came first.
+    best: dict[str, Job] = {}
     for j in jobs:
-        if j.key not in seen:
-            seen.add(j.key)
-            unique.append(j)
-    return unique
+        kept = best.get(j.key)
+        if kept is None or (location_blocked(kept) and not location_blocked(j)):
+            best[j.key] = j
+    return list(best.values())

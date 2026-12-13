@@ -44,4 +44,11 @@ preferences:
   min_salary_usd: 30000
   cities: [Bangalore, Hyderabad, Pune, Chennai, Noida, Gurgaon, Delhi, Mumbai]
   queries: [qa automation, sdet, test automation, quality engineer]
+  # Company career pages to watch: board id -> name. Leave out to use the built-in list
+  # (DEFAULT_BOARDS in jobagent/sources.py); set to {} to turn company boards off.
+  # The id is in the URL: job-boards.greenhouse.io/<id>, jobs.lever.co/<id>, jobs.ashbyhq.com/<id>
+  # boards:
+  #   greenhouse: {gitlab: GitLab}
+  #   lever: {gohighlevel: HighLevel}
+  #   ashby: {langchain: LangChain}
   boost_companies: []   # e.g. recently funded startups you want ranked higher

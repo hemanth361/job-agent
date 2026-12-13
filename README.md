@@ -8,7 +8,8 @@ I built this for my own job search. The design choices are the ones I'd want in 
 
 ```mermaid
 flowchart LR
-    S[Public job APIs<br/>RemoteOK · Remotive · Himalayas] --> D[discover<br/>dedupe across boards]
+    S[Public job APIs<br/>RemoteOK · Remotive · Himalayas] --> D
+    B[Company career pages<br/>Greenhouse · Lever · Ashby] --> D[discover<br/>dedupe across boards]
     D --> F[relevance gate<br/>software QA only]
     F --> SC[score 0-100<br/>explainable weights]
     SC -->|≥ 70| T[tailor<br/>Gemini → Claude → deterministic]
@@ -28,9 +29,10 @@ flowchart LR
 | Stage | What it does | Why it's built this way |
 |---|---|---|
 | Discover | Pulls from official public job APIs; one failing source never stops the run | No logged-in scraping, no ToS risk; each job keeps its source link for attribution |
-| Relevance gate | Keeps software QA/SDET/eval roles; drops "Supplier Quality Engineer"-type manufacturing roles | First live run showed `quality` alone matched footwear and metallurgy jobs |
+| Company boards | Reads every open role from 29 company career pages through their ATS's public JSON API; configurable in the profile | Roles come straight from the employer, with the full requirements text. Same title in several cities: the copy I can work in is kept |
+| Relevance gate | Keeps software QA/SDET/eval roles; drops SRE, people-manager and native-speaker annotation gigs, and "Supplier Quality Engineer"-type manufacturing roles | First live run showed `quality` alone matched footwear and metallurgy jobs |
 | Score | skills 40 · experience 20 · salary 15 · company 10 · location 10 · recency 5 | Deterministic and free, so it runs on every job daily; every point is explainable in the digest |
-| Location cap | Remote roles restricted to countries I can't work from are capped at 50 | "Remote (US only)" needs work authorisation; tailoring for it wastes time |
+| Location cap | Remote roles closed to India, and on-site roles abroad that don't offer a visa, are capped at 50 | They need work authorisation I don't have; tailoring for them wastes time |
 | Tailor | LLM reorders and rewords bullets, skills and summary to mirror the posting | Cheap model first (Gemini), Claude as fallback, deterministic keyword ranking if both are down |
 | Fact guard | Reverts any change that adds a number, a skill or a project not in the base profile; drops projects whose GitHub repo 404s | An LLM editing a resume will eventually invent a metric. The guard makes that impossible to ship |
 | Outreach | Drafts a cover note and a short recruiter email; greeting, links, notice period and signature are added by code | Contact details never reach the LLM, and nothing is ever sent |
@@ -56,9 +58,21 @@ Second live run (2026-12-13), after adding drafts, deterministic mode:
 | Drafts passing the same evidence guard the LLM output faces | 28 of 28 |
 | Job descriptions wrongly credited with "LLM evaluation" before the matcher fix | 34 of 81 |
 | Scores that fix changed / jobs it moved across the 70 line | 8 / 2 |
-| Unit tests | 104 passing, no network needed |
+| Unit tests at that point | 104 passing |
 
 That matcher bug is worth a note: unanchored patterns let `rag` match "cove**rag**e" and `pact` match "im**pact**". I found it while building the guard, which uses the same matcher.
+
+Third live run (2026-12-13), after adding company boards, deterministic mode:
+
+| Metric | 3 job boards only | With 29 company boards |
+|---|---|---|
+| Unique jobs fetched | 208 | 2,117 |
+| Relevant after the gate | 68 | 117 |
+| Scored ≥ 70 | 10 | 24 |
+
+- All 29 boards answered, and fetching their 2,287 postings took 8 s.
+- The stricter gate removed 4 of the 14 roles that had scored ≥ 70 on the job boards. All 4 were annotation gigs such as "Italian Audio Evaluations Specialist".
+- Reading the first ranking by hand showed an engineering-manager role at 85 and an on-site role labelled "Remote". Reviewing the location rules turned up three more: "Indiana" matched `india`, "Malaysia" matched `asia`, and "US Remote" counted as open to everyone. Each is now a test case.
 
 ### What the evidence guard catches
 
@@ -91,7 +105,8 @@ pytest -q && ruff check .
 
 - [x] Discover → score → tailor → digest, with an LLM failover chain and a fact guard
 - [x] Cover notes and recruiter emails drafted per job (same fact guard)
-- [ ] More sources: Wellfound, Instahyre and company career pages (Greenhouse / Lever / Ashby public job APIs)
+- [x] Company career pages through the public Greenhouse, Lever and Ashby job APIs
+- [ ] More sources: Wellfound, Instahyre
 - [ ] Funding-signal boost: rank recently funded startups higher
 - [ ] Postgres + scheduled worker + web dashboard + Telegram daily digest
 - [ ] Optional auto-apply behind a flag, only on low-risk portals, never LinkedIn
@@ -102,5 +117,7 @@ pytest -q && ruff check .
 - It errs towards rejecting: an honest paraphrase that adds an unlisted name falls back to the plain draft.
 - LLM-written drafts are tested with scripted model replies; I haven't measured how often a real model's draft passes.
 - Scoring is keyword-based: it can't tell "Python required" from "Python nice to have".
+- The built-in company list is hand-picked, and a company that changes ATS drops out with a logged warning until its id is updated.
+- Visa offers are read from wording, so an unusual phrasing is treated as "no visa".
 - Salary is only scored when a board publishes it (most don't).
 - PDF export isn't built yet; DOCX is accepted by every ATS I've checked.

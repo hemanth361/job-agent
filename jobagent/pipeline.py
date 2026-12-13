@@ -42,9 +42,11 @@ def repo_exists(url: str) -> bool:
         return False
 
 
-def short_location(loc: str) -> str:
+def short_location(job: Job) -> str:
+    """Shorten the long country lists of remote roles; an on-site address is shown as published."""
+    loc = job.location
     parts = [p.strip() for p in loc.split(",") if p.strip()]
-    if len(parts) <= 3:
+    if not job.remote or len(parts) <= 3:
         return loc
     india = " incl. India" if any(p.lower() == "india" for p in parts) else ""
     return f"Remote, {len(parts)} countries{india}"
@@ -80,7 +82,7 @@ def run(profile_path: Path, out_dir: Path, jobs: list[Job] | None = None, chain:
     prefs = profile["preferences"]
     tracker = Tracker(out_dir / "tracker.csv")
     if jobs is None:
-        jobs = sources.discover(prefs.get("queries", ["qa automation", "sdet"]))
+        jobs = sources.discover(prefs.get("queries", ["qa automation", "sdet"]), boards=prefs.get("boards"))
 
     fresh = [j for j in jobs if scoring.is_relevant(j) and not tracker.seen(j)]
     ranked = sorted((scoring.score(j, profile) for j in fresh), key=lambda j: -j.score)[:limit]
@@ -114,15 +116,16 @@ def run(profile_path: Path, out_dir: Path, jobs: list[Job] | None = None, chain:
             tracker.add(job, "tailored", f"by {plan.provider}")
         else:
             tracker.add(job, "scored")
+        title = job.title.replace("|", r"\|")  # an unescaped pipe would split the table row
         star = " ⭐" if job.score >= priority_at else ""
-        lines.append(f"| {i} | {job.score:g}{star} | [{job.title}]({job.url}) | {job.company} | "
-                     f"{short_location(job.location)} | {job.source} | {resume} | {links} |")
+        lines.append(f"| {i} | {job.score:g}{star} | [{title}]({job.url}) | {job.company} | "
+                     f"{short_location(job)} | {job.source} | {resume} | {links} |")
     if notes:
         lines += ["", "## Fact guard", *notes]
     if gaps:
         lines += ["", "## Asked for, not in your profile", "Left out of the drafts. Prepare an honest answer.", *gaps]
     lines += ["", "Apply yourself from each link; drafts are never sent for you. "
-              "Sources: RemoteOK, Remotive, Himalayas."]
+              f"Sources: {', '.join(sorted({j.source for j in jobs})) or 'none'}."]
     tracker.save()
     today.mkdir(parents=True, exist_ok=True)
     digest = today / "digest.md"

@@ -49,7 +49,7 @@ def test_discover_survives_a_broken_source(monkeypatch):
     def boom(_):
         raise RuntimeError("API down")
     monkeypatch.setattr(sources, "SOURCES", {"bad": boom, "good": lambda q: [job(), job()]})
-    assert len(sources.discover(["sdet"])) == 1  # deduped, and "bad" didn't stop the run
+    assert len(sources.discover(["sdet"], boards={})) == 1  # deduped, and "bad" didn't stop the run
 
 
 # ---- scoring ---------------------------------------------------------------------------

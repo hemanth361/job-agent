@@ -43,28 +43,60 @@ ROLE_WORDS = re.compile(r"\b(sdet|qa|quality|test|testing|tester|automation|reli
 TOO_SENIOR = re.compile(r"\b(principal|staff|head|director|vp|architect manager)\b", re.I)
 TOO_JUNIOR = re.compile(r"\b(intern|internship|junior|fresher|trainee|entry[- ]level)\b", re.I)
 YEARS = re.compile(r"(\d{1,2})\s*\+?\s*(?:-|to)?\s*(?:\d{1,2}\s*)?(?:years|yrs)", re.I)
-OPEN_TO_INDIA = re.compile(r"(worldwide|anywhere|global|india|apac|asia|emea and apac|remote$)", re.I)
+INDIA = re.compile(
+    r"\b(india|ind|bangalore|bengaluru|hyderabad|pune|chennai|noida|gurgaon|gurugram|delhi|mumbai|kolkata|"
+    r"ahmedabad|kochi|coimbatore|jaipur)\b", re.I)
+OPEN_TO_INDIA = re.compile(r"\b(worldwide|anywhere|global|apac|asia)\b|^(?:fully |100% )?remote$", re.I)
+VISA = re.compile(r"\b(visa sponsorship|sponsor\w* (?:\w+ ){0,3}visas?)\b", re.I)
+NEGATED = re.compile(r"\b(no|not|cannot|unable|without|nor|neither)\b|n['’]t\b", re.I)
 
 
 NON_SOFTWARE = re.compile(
     r"\b(supplier|manufactur\w*|mechanical|footwear|apparel|clinical|food|chemical|civil|welding|metallic|"
     r"construction|pharma\w*|medical device|customer quality|teaching|tutor)\b", re.I)
+# Titles that share a word with QA but are other jobs.
+OTHER_ROLE = re.compile(
+    r"\b(site reliability|infrastructure reliability|database reliability|data reliability|sre|penetration|"
+    r"security test\w*|ai trainer|manager|"
+    r"(?:security|network|it|crm|gtm|marketing|experience)(?: and| &)? automation)\b",
+    re.I)
+# "Italian Audio Evaluations Specialist": paid annotation by native speakers, not engineering.
+_LANGUAGE = (r"(?:arabic|bengali|chinese|dutch|english|french|german|hindi|italian|japanese|korean|mandarin|polish|"
+             r"portuguese|russian|spanish|swedish|tamil|telugu|thai|turkish|ukrainian|vietnamese)")
+LANGUAGE_GIG = re.compile(
+    rf"\b{_LANGUAGE}\b.*\b(?:evaluat\w*|linguist\w*|annotat\w*)|"
+    rf"\b(?:evaluat\w*|linguist\w*|annotat\w*)\b.*\b{_LANGUAGE}\b", re.I)
 SOFTWARE_TITLE = re.compile(r"\b(sdet|qa|software|automation|test engineer|tester|eval\w*|reliability)\b", re.I)
 SOFTWARE_TERMS = set(VOCAB) - {"networking", "iot", "mobile testing"}
 
 
 def is_relevant(job: Job) -> bool:
-    """Gate before scoring: a software QA/SDET/eval role, not manufacturing 'quality'."""
+    """Gate before scoring: a software QA/SDET/eval role, not manufacturing 'quality' or SRE."""
+    if OTHER_ROLE.search(job.title) or LANGUAGE_GIG.search(job.title):
+        return False
     if not ROLE_WORDS.search(job.title) or NON_SOFTWARE.search(job.title):
         return False
     return bool(SOFTWARE_TITLE.search(job.title)) or bool(
         detect_skills(f"{job.title} {job.description}") & SOFTWARE_TERMS)
 
 
+def mentions_india(location: str) -> bool:
+    return bool(INDIA.search(location or ""))
+
+
+def offers_visa(text: str) -> bool:
+    """True if a sentence offers visa sponsorship and isn't a refusal. Relocation help alone isn't a permit."""
+    return any(VISA.search(s) and not NEGATED.search(s) for s in re.split(r"[.;!?\n]", text))
+
+
 def location_blocked(job: Job) -> bool:
-    """Remote roles restricted to countries that exclude India need work authorisation he lacks."""
+    """He needs work authorisation the job doesn't offer: remote within other countries, or on-site abroad."""
     loc = (job.location or "").strip()
-    return job.remote and bool(loc) and not OPEN_TO_INDIA.search(loc)
+    if not loc or mentions_india(loc):
+        return False
+    if job.remote:
+        return not OPEN_TO_INDIA.search(loc)
+    return not offers_visa(job.description)
 
 
 def detect_skills(text: str) -> set[str]:
@@ -84,7 +116,8 @@ def _experience(job: Job, years: float) -> float:
         return 0.4
     if TOO_JUNIOR.search(job.title):
         return 0.3
-    asks = [int(m) for m in YEARS.findall(job.description) if 0 < int(m) < 30]
+    # "Architect (15+ Years)" in the title outranks any smaller number in the description.
+    asks = [int(m) for m in YEARS.findall(job.title) or YEARS.findall(job.description) if 0 < int(m) < 30]
     if not asks:
         return 0.7
     need = min(asks)
@@ -103,10 +136,10 @@ def _salary(job: Job, min_usd: float) -> float:
 def _location(job: Job, cities: list[str]) -> float:
     loc = job.location or ""
     if job.remote:
-        return 1.0 if (not loc or OPEN_TO_INDIA.search(loc.strip())) else 0.2  # e.g. "US only"
+        return 0.2 if location_blocked(job) else 1.0  # e.g. "US only"
     if any(c.lower() in loc.lower() for c in cities):
         return 0.8
-    return 0.3
+    return 0.6 if mentions_india(loc) else 0.3
 
 
 def _recency(job: Job, now: datetime) -> float:
