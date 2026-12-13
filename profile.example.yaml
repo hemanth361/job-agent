@@ -40,6 +40,7 @@ certifications: ["ISTQB CTFL"]
 achievements: []
 preferences:
   years_experience: 5
+  notice_period: "30 days"   # optional; added to cover notes and emails
   min_salary_usd: 30000
   cities: [Bangalore, Hyderabad, Pune, Chennai, Noida, Gurgaon, Delhi, Mumbai]
   queries: [qa automation, sdet, test automation, quality engineer]

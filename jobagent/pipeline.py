@@ -1,4 +1,4 @@
-"""discover -> filter -> score -> tailor -> digest. The human applies.
+"""discover -> filter -> score -> tailor resume + draft outreach -> digest. The human applies.
 
 Auto-apply is deliberately absent: the brief's decision is human-in-the-loop first,
 and LinkedIn auto-apply is never allowed.
@@ -14,7 +14,7 @@ from pathlib import Path
 import requests
 import yaml
 
-from jobagent import scoring, sources, tailor
+from jobagent import outreach, scoring, sources, tailor
 from jobagent.llm import LLMChain
 from jobagent.models import Job
 
@@ -91,26 +91,38 @@ def run(profile_path: Path, out_dir: Path, jobs: list[Job] | None = None, chain:
     lines = [f"# Job digest {date.today().isoformat()}", "",
              f"Found {len(jobs)} · relevant & new {len(fresh)} · ≥{tailor_at:g}: {n_tailor} · "
              f"≥{priority_at:g}: {n_priority}",
-             "", "| # | Score | Role | Company | Location | Source | Resume |", "|---|---|---|---|---|---|---|"]
-    notes = []
+             "", "| # | Score | Role | Company | Location | Source | Resume | Drafts |",
+             "|---|---|---|---|---|---|---|---|"]
+    notes, gaps = [], []
     for i, job in enumerate(ranked, 1):
-        resume = ""
+        resume = links = ""
         if job.score >= tailor_at:
             plan = tailor.tailor(profile, job, chain, repo_ok)
             path = tailor.render_docx(profile, plan, today / job.slug / "resume.docx")
             resume = f"[docx]({path.relative_to(out_dir).as_posix()})"
-            if plan.violations:
-                notes.append(f"- **{job.company}**: fact guard reverted {len(plan.violations)} change(s): "
-                             + "; ".join(plan.violations[:5]))
+            drafts = outreach.draft(profile, job, chain, repo_ok)
+            paths = outreach.render(profile, job, drafts, today / job.slug)
+            links = " · ".join(f"[{label}]({paths[kind].relative_to(out_dir).as_posix()})"
+                               for kind, label in (("cover_note", "note"), ("email", "email")))
+            violations = plan.violations + [v for d in drafts.values() for v in d.violations]
+            if violations:
+                notes.append(f"- **{job.company}**: fact guard reverted {len(violations)} change(s): "
+                             + "; ".join(violations[:5]))
+            missing = outreach.skill_gaps(profile, job)
+            if missing:
+                gaps.append(f"- **{job.company}**, {job.title}: {', '.join(missing)}")
             tracker.add(job, "tailored", f"by {plan.provider}")
         else:
             tracker.add(job, "scored")
         star = " ⭐" if job.score >= priority_at else ""
         lines.append(f"| {i} | {job.score:g}{star} | [{job.title}]({job.url}) | {job.company} | "
-                     f"{short_location(job.location)} | {job.source} | {resume} |")
+                     f"{short_location(job.location)} | {job.source} | {resume} | {links} |")
     if notes:
         lines += ["", "## Fact guard", *notes]
-    lines += ["", "Apply yourself from each link (no auto-apply). Sources: RemoteOK, Remotive, Himalayas."]
+    if gaps:
+        lines += ["", "## Asked for, not in your profile", "Left out of the drafts. Prepare an honest answer.", *gaps]
+    lines += ["", "Apply yourself from each link; drafts are never sent for you. "
+              "Sources: RemoteOK, Remotive, Himalayas."]
     tracker.save()
     today.mkdir(parents=True, exist_ok=True)
     digest = today / "digest.md"
