@@ -101,6 +101,24 @@ def test_breakdown_explains_total(profile):
     assert "python" in j.matched_skills
 
 
+@pytest.mark.parametrize("text", [
+    "Improve test coverage and leverage storage", "High impact work", "Cover user scenarios",
+    "Evaluate vendors", "Visit company.net", "Javanese speaker",
+])
+def test_everyday_words_are_not_skills(text):
+    assert scoring.detect_skills(text) == set()
+
+
+@pytest.mark.parametrize("text,skill", [
+    ("LLM apps", "llm evaluation"), ("a RAG pipeline", "llm evaluation"), ("GenAI", "llm evaluation"),
+    ("write evals", "llm evaluation"), ("AI evaluation", "llm evaluation"), ("evaluating models", "llm evaluation"),
+    ("Pact tests", "contract testing"), ("iOS apps", "mobile testing"), ("Java 21", "java"),
+    ("C# and SQL", "c#"), (".NET 8", "c#"), ("ASP.NET Core", "c#"), ("TLS", "networking"),
+])
+def test_real_skill_mentions_are_detected(text, skill):
+    assert skill in scoring.detect_skills(text)
+
+
 # ---- LLM failover ----------------------------------------------------------------------
 
 class Fake:

@@ -16,22 +16,26 @@ WEIGHTS = {"skills": 40, "experience": 20, "salary": 15, "company": 10, "locatio
 
 # Tech vocabulary used to measure overlap. Terms he lacks are included on purpose: a
 # Java/Cypress/Appium-heavy posting should score lower than a Python/Playwright one.
+# Short terms need \b: unanchored, "rag" matched "coverage" and "pact" matched "impact".
 VOCAB: dict[str, tuple[str, ...]] = {
     "python": ("python",), "pytest": ("pytest",), "playwright": ("playwright",),
-    "selenium": ("selenium", "webdriver"), "java": (r"java(?!script)",), "testng": ("testng",),
+    "selenium": ("selenium", "webdriver"), "java": (r"\bjava(?![a-z])",), "testng": ("testng",),
     "rest api": ("rest api", "restful", r"api testing", r"api automation"),
     "rest assured": ("rest assured", "rest-assured", "restassured"), "postman": ("postman",),
-    "contract testing": ("pact", "contract test"), "sql": (r"\bsql\b", "postgres", "mysql", "mssql"),
+    "contract testing": (r"\bpact\b", "contract test"), "sql": (r"\bsql\b", "postgres", "mysql", "mssql"),
     "jenkins": ("jenkins",), "gitlab ci": ("gitlab",), "github actions": ("github actions",),
     "docker": ("docker",), "kubernetes": ("kubernetes", r"\bk8s\b"), "gcp": (r"\bgcp\b", "google cloud"),
     "jmeter": ("jmeter",), "k6": (r"\bk6\b",), "performance testing": ("performance test", "load test"),
     "ci/cd": ("ci/cd", "continuous integration", r"\bci\b"), "linux": ("linux",), "bash": ("bash", "shell script"),
-    "networking": ("tcp", "tls", r"\bhttp\b", "networking"), "iot": (r"\biot\b", "embedded", "firmware"),
-    "llm evaluation": ("llm", "eval", "rag", "genai", "generative ai"),
+    "networking": (r"\btcp\b", r"\btls\b", r"\bhttp\b", "networking"), "iot": (r"\biot\b", "embedded", "firmware"),
+    "llm evaluation": (
+        r"\bllms?\b", r"\brag\b", r"\bgen ?ai\b", "generative ai", r"\bevals?\b",
+        r"\b(?:ai|ml|model|agent) evaluat", r"\bevaluat\w+ (?:of )?(?:ai|ml|model|agent)s?\b"),
     # common asks he does not list
     "javascript": ("javascript", r"\bjs\b"), "typescript": ("typescript",), "cypress": ("cypress",),
-    "appium": ("appium",), "mobile testing": ("mobile testing", "ios", "android"), "c#": (r"c#", r"\.net"),
-    "go": (r"\bgolang\b",),"aws": (r"\baws\b",), "azure": ("azure",), "kotlin": ("kotlin",),
+    "appium": ("appium",), "mobile testing": ("mobile testing", r"\bios\b", r"\bandroid\b"),
+    "c#": (r"\bc#", r"(?<!\w)\.net\b", r"\basp\.net\b", r"\bdotnet\b"),
+    "go": (r"\bgolang\b",), "aws": (r"\baws\b",), "azure": ("azure",), "kotlin": ("kotlin",),
 }
 _VOCAB_RE = {k: [re.compile(p, re.I) for p in pats] for k, pats in VOCAB.items()}
 
