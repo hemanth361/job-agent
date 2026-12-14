@@ -6,4 +6,5 @@ __pycache__/
 out/
 profile.yaml
 *.docx
+*.pdf
 tracker.csv

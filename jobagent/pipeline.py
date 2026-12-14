@@ -14,7 +14,7 @@ from pathlib import Path
 import requests
 import yaml
 
-from jobagent import outreach, scoring, sources, tailor
+from jobagent import outreach, render, scoring, sources, tailor
 from jobagent.llm import LLMChain
 from jobagent.models import Job
 
@@ -95,13 +95,22 @@ def run(profile_path: Path, out_dir: Path, jobs: list[Job] | None = None, chain:
              f"≥{priority_at:g}: {n_priority}",
              "", "| # | Score | Role | Company | Location | Source | Resume | Drafts |",
              "|---|---|---|---|---|---|---|---|"]
-    notes, gaps = [], []
+    notes, gaps, pdf_notes = [], [], []
     for i, job in enumerate(ranked, 1):
         resume = links = ""
         if job.score >= tailor_at:
             plan = tailor.tailor(profile, job, chain, repo_ok)
-            path = tailor.render_docx(profile, plan, today / job.slug / "resume.docx")
+            path = render.render_docx(profile, plan, today / job.slug / "resume.docx")
             resume = f"[docx]({path.relative_to(out_dir).as_posix()})"
+            pdf = path.with_suffix(".pdf")
+            try:
+                pages = render.render_pdf(profile, plan, pdf)
+            except render.UnsupportedText as e:  # the DOCX is still good; say so instead of losing the job
+                pdf_notes.append(f"- **{job.company}**, {job.title}: no PDF, use the DOCX ({e})")
+            else:
+                resume = f"[pdf]({pdf.relative_to(out_dir).as_posix()}) · {resume}"
+                if pages > render.MAX_PAGES:
+                    pdf_notes.append(f"- **{job.company}**, {job.title}: PDF runs to {pages} pages")
             drafts = outreach.draft(profile, job, chain, repo_ok)
             paths = outreach.render(profile, job, drafts, today / job.slug)
             links = " · ".join(f"[{label}]({paths[kind].relative_to(out_dir).as_posix()})"
@@ -122,6 +131,8 @@ def run(profile_path: Path, out_dir: Path, jobs: list[Job] | None = None, chain:
                      f"{short_location(job)} | {job.source} | {resume} | {links} |")
     if notes:
         lines += ["", "## Fact guard", *notes]
+    if pdf_notes:
+        lines += ["", "## PDF", *pdf_notes]
     if gaps:
         lines += ["", "## Asked for, not in your profile", "Left out of the drafts. Prepare an honest answer.", *gaps]
     lines += ["", "Apply yourself from each link; drafts are never sent for you. "

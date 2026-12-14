@@ -11,7 +11,6 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from jobagent.llm import LLMChain
 from jobagent.models import Job
@@ -125,54 +124,3 @@ def guard(plan: Plan, profile: dict, repo_ok: Callable[[str], bool]) -> Plan:
 def tailor(profile: dict, job: Job, chain: LLMChain | None, repo_ok: Callable[[str], bool]) -> Plan:
     plan = llm_plan(profile, job, chain) if chain else None
     return guard(plan or deterministic_plan(profile, job, repo_ok), profile, repo_ok)
-
-
-# ---- rendering ---------------------------------------------------------------------------
-
-def render_docx(profile: dict, plan: Plan, path: Path) -> Path:
-    """Single-column, ATS-friendly DOCX: standard headings, no tables or images."""
-    from docx import Document
-    from docx.shared import Pt
-
-    doc = Document()
-    doc.styles["Normal"].font.name = "Calibri"
-    doc.styles["Normal"].font.size = Pt(10.5)
-    c = profile["contact"]
-    doc.add_heading(profile["name"], level=0)
-    doc.add_paragraph(profile["headline"])
-    doc.add_paragraph(" · ".join(x for x in (c.get("location"), c.get("phone"), c.get("email"),
-                                             c.get("linkedin"), c.get("github")) if x))
-    doc.add_heading("Summary", level=1)
-    doc.add_paragraph(plan.summary)
-    doc.add_heading("Skills", level=1)
-    for cat in plan.skills_order:
-        p = doc.add_paragraph(style="List Bullet")
-        p.add_run(f"{cat}: ").bold = True
-        p.add_run(", ".join(profile["skills"][cat]))
-    doc.add_heading("Experience", level=1)
-    shown = {b["id"] for b in plan.bullets}
-    for e in profile["experience"]:
-        p = doc.add_paragraph()
-        p.add_run(f"{e['company']}, {e['location']}").bold = True
-        p.add_run(f"  {e['dates']}")
-        for role in e.get("roles", []):
-            doc.add_paragraph(role)
-        for b in plan.bullets:
-            if b["id"] in {x["id"] for x in e["bullets"]} and b["id"] in shown:
-                doc.add_paragraph(b["text"], style="List Bullet")
-    if plan.projects:
-        doc.add_heading("Projects", level=1)
-        known = {p["id"]: p for p in profile.get("projects", [])}
-        for pid in plan.projects:
-            pr = known[pid]
-            p = doc.add_paragraph(style="List Bullet")
-            p.add_run(f"{pr['name']} ({pr['stack']}). ").bold = True
-            p.add_run(f"{pr['text']} {pr['repo']}")
-    for section in ("education", "certifications", "achievements"):
-        if profile.get(section):
-            doc.add_heading(section.capitalize(), level=1)
-            for line in profile[section]:
-                doc.add_paragraph(line, style="List Bullet")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(path)
-    return path

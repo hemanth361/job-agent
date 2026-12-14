@@ -9,7 +9,8 @@ from jobagent import scoring, sources
 from jobagent.llm import LLMChain
 from jobagent.models import Job
 from jobagent.pipeline import Tracker, load_profile, run
-from jobagent.tailor import Plan, deterministic_plan, guard, render_docx, tailor
+from jobagent.render import render_docx
+from jobagent.tailor import Plan, deterministic_plan, guard, tailor
 
 FIX = Path(__file__).parent / "fixtures"
 EXAMPLE = Path(__file__).parent.parent / "profile.example.yaml"

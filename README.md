@@ -14,7 +14,7 @@ flowchart LR
     F --> SC[score 0-100<br/>explainable weights]
     SC -->|≥ 70| T[tailor<br/>Gemini → Claude → deterministic]
     T --> G[fact guard<br/>revert invented facts]
-    G --> R[resume.docx]
+    G --> R[resume.pdf + resume.docx]
     SC -->|≥ 70| O[outreach<br/>cover note + recruiter email]
     O --> EG[evidence guard<br/>each claim checked against its cited fact]
     EG --> N[cover_note.txt<br/>recruiter_email.txt]
@@ -38,7 +38,7 @@ flowchart LR
 | Outreach | Drafts a cover note and a short recruiter email; greeting, links, notice period and signature are added by code | Contact details never reach the LLM, and nothing is ever sent |
 | Evidence guard | Every paragraph cites the profile facts it uses, and is checked against *those* facts only; one failure and the whole document falls back to the deterministic draft | Prose embellishes more easily than a resume: "21%" is true of the load tests and false of the framework |
 | Skill gaps | Digest lists what a posting asks for that the profile lacks | Tells me what to prepare, instead of letting a draft paper over it |
-| Output | ATS-friendly single-column DOCX per job, a ranked digest, and a CSV tracker that de-dupes across days | Human-in-the-loop first; auto-apply is deliberately not implemented |
+| Output | Single-column PDF and DOCX resume per job, built from one shared content list, a ranked digest, and a CSV tracker that de-dupes across days | Human-in-the-loop first; auto-apply is deliberately not implemented |
 
 ## Results from the first live run (2026-12-08)
 
@@ -74,6 +74,16 @@ Third live run (2026-12-13), after adding company boards, deterministic mode:
 - The stricter gate removed 4 of the 14 roles that had scored ≥ 70 on the job boards. All 4 were annotation gigs such as "Italian Audio Evaluations Specialist".
 - Reading the first ranking by hand showed an engineering-manager role at 85 and an on-site role labelled "Remote". Reviewing the location rules turned up three more: "Indiana" matched `india`, "Malaysia" matched `asia`, and "US Remote" counted as open to everyone. Each is now a test case.
 
+Fourth live run (2026-12-14), after adding PDF export, deterministic mode:
+
+| Metric | Value |
+|---|---|
+| Unique jobs / relevant and new / scored ≥ 70 | 2,085 / 114 / 23 |
+| PDFs written | 23 of 23, two pages each, 29 KB |
+| Text read back from each PDF vs its DOCX | same content and order; the only difference is `→`, written as `->` |
+
+Reading the PDFs back paid off before release: the PDF library stores `•` as byte 0x7F in its built-in fonts, so a parser saw a control character in front of every bullet. The page looked perfect. Bullets now use an embedded font, and a test rejects control characters. (One of the 29 boards timed out during this run and was skipped, as designed.)
+
 ### What the evidence guard catches
 
 | Draft says | Verdict |
@@ -106,6 +116,7 @@ pytest -q && ruff check .
 - [x] Discover → score → tailor → digest, with an LLM failover chain and a fact guard
 - [x] Cover notes and recruiter emails drafted per job (same fact guard)
 - [x] Company career pages through the public Greenhouse, Lever and Ashby job APIs
+- [x] PDF resume next to the DOCX, tested by extracting its text
 - [ ] More sources: Wellfound, Instahyre
 - [ ] Funding-signal boost: rank recently funded startups higher
 - [ ] Postgres + scheduled worker + web dashboard + Telegram daily digest
@@ -120,4 +131,6 @@ pytest -q && ruff check .
 - The built-in company list is hand-picked, and a company that changes ATS drops out with a logged warning until its id is updated.
 - Visa offers are read from wording, so an unusual phrasing is treated as "no visa".
 - Salary is only scored when a board publishes it (most don't).
-- PDF export isn't built yet; DOCX is accepted by every ATS I've checked.
+- PDFs cover Western European text. A name or bullet in another script (Devanagari, for example) gets no PDF; the digest says so and the DOCX is still written.
+- PDF text is checked with the pypdf extractor, not inside a commercial ATS.
+- A resume that doesn't fit two pages at 9 pt is left longer and flagged in the digest, not cut.
