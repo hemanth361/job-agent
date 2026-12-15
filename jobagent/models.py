@@ -5,6 +5,10 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from jobagent.funding import Funding
 
 
 @dataclass
@@ -25,6 +29,7 @@ class Job:
     score: float = 0.0
     score_breakdown: dict[str, float] = field(default_factory=dict)
     matched_skills: list[str] = field(default_factory=list)
+    funding: Funding | None = None
 
     @property
     def key(self) -> str:

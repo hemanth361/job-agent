@@ -129,6 +129,15 @@ def run(profile_path: Path, out_dir: Path, jobs: list[Job] | None = None, chain:
         star = " ⭐" if job.score >= priority_at else ""
         lines.append(f"| {i} | {job.score:g}{star} | [{title}]({job.url}) | {job.company} | "
                      f"{short_location(job)} | {job.source} | {resume} | {links} |")
+    funded = {}  # one line per company, from its best-ranked job
+    for j in ranked:
+        if j.funding:
+            funded.setdefault(j.company, f"- **{j.company}** ({j.funding.kind}, from {j.funding.source}): "
+                                         f"{j.funding.evidence}")
+    if funded:
+        lines += ["", "## Funding signals",
+                  "Scored a little higher (company component). Check the claim before you mention it.",
+                  *funded.values()]
     if notes:
         lines += ["", "## Fact guard", *notes]
     if pdf_notes:

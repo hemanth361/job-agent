@@ -51,4 +51,8 @@ preferences:
   #   greenhouse: {gitlab: GitLab}
   #   lever: {gohighlevel: HighLevel}
   #   ashby: {langchain: LangChain}
-  boost_companies: []   # e.g. recently funded startups you want ranked higher
+  boost_companies: []   # companies you always want ranked higher
+  # Funding rounds you read about. Each counts for 18 months from its date, then stops.
+  # Postings that say "we raised ..." or "backed by <investors>" are picked up on their own.
+  funding: []
+  #   - {company: Acme, round: Series B, amount: $40M, date: 2026-10}

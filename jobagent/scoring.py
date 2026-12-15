@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 
+from jobagent import funding
 from jobagent.models import Job
 
 WEIGHTS = {"skills": 40, "experience": 20, "salary": 15, "company": 10, "location": 10, "recency": 5}
@@ -155,11 +156,13 @@ def score(job: Job, profile: dict, now: datetime | None = None) -> Job:
     have = set(prefs.get("skill_keys") or [])
     skills, matched = _skills(job, have)
     boosts = {c.lower() for c in prefs.get("boost_companies", [])}
+    job.funding = funding.signal(job.company, job.description, prefs.get("funding") or [], now.date())
+    company = 1.0 if job.company.lower() in boosts else max(0.6, job.funding.strength if job.funding else 0)
     parts = {
         "skills": skills,
         "experience": _experience(job, float(prefs.get("years_experience", 5))),
         "salary": _salary(job, float(prefs.get("min_salary_usd", 30000))),
-        "company": 1.0 if job.company.lower() in boosts else 0.6,
+        "company": company,
         "location": _location(job, prefs.get("cities", [])),
         "recency": _recency(job, now),
     }

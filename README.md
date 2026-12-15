@@ -32,6 +32,7 @@ flowchart LR
 | Company boards | Reads every open role from 29 company career pages through their ATS's public JSON API; configurable in the profile | Roles come straight from the employer, with the full requirements text. Same title in several cities: the copy I can work in is kept |
 | Relevance gate | Keeps software QA/SDET/eval roles; drops SRE, people-manager and native-speaker annotation gigs, and "Supplier Quality Engineer"-type manufacturing roles | First live run showed `quality` alone matched footwear and metallurgy jobs |
 | Score | skills 40 · experience 20 · salary 15 · company 10 · location 10 · recency 5 | Deterministic and free, so it runs on every job daily; every point is explainable in the digest |
+| Funding signal | Adds up to 4 points (company component) when the posting says the company raised money ("We've raised $460M") or names its investors, or when you list a dated round in the profile; the digest quotes the sentence | Funded companies have hiring budget. Only first-person claims count, an amount needs a currency, and a raise older than 18 months is ignored |
 | Location cap | Remote roles closed to India, and on-site roles abroad that don't offer a visa, are capped at 50 | They need work authorisation I don't have; tailoring for them wastes time |
 | Tailor | LLM reorders and rewords bullets, skills and summary to mirror the posting | Cheap model first (Gemini), Claude as fallback, deterministic keyword ranking if both are down |
 | Fact guard | Reverts any change that adds a number, a skill or a project not in the base profile; drops projects whose GitHub repo 404s | An LLM editing a resume will eventually invent a metric. The guard makes that impossible to ship |
@@ -84,6 +85,18 @@ Fourth live run (2026-12-14), after adding PDF export, deterministic mode:
 
 Reading the PDFs back paid off before release: the PDF library stores `•` as byte 0x7F in its built-in fonts, so a parser saw a control character in front of every bullet. The page looked perfect. Bullets now use an embedded font, and a test rejects control characters. (One of the 29 boards timed out during this run and was skipped, as designed.)
 
+Fifth live run (2026-12-15), after adding the funding signal, deterministic mode:
+
+| Metric | Value |
+|---|---|
+| Unique jobs / relevant / scored ≥ 70 | 2,092 / 108 / 20 |
+| Relevant jobs whose posting makes a funding claim | 12 (7 companies: 2 "raised", 5 "backed by investors") |
+| Flagged sentences that, read by hand, weren't a funding claim | 0 of 7 |
+| Look-alike correctly ignored | "backed by over 20 patents" |
+| Jobs the boost moved across the 70 line | 0 |
+
+The boost is worth at most 4 of 100 points by design (the company weight was fixed at 10), so on this run it reordered the list but never decided whether a resume got tailored. Before release I ran the tests against two broken versions of the matcher; both slipped past the first draft of the tests, which now include a sentence for each.
+
 ### What the evidence guard catches
 
 | Draft says | Verdict |
@@ -118,7 +131,7 @@ pytest -q && ruff check .
 - [x] Company career pages through the public Greenhouse, Lever and Ashby job APIs
 - [x] PDF resume next to the DOCX, tested by extracting its text
 - [ ] More sources: Wellfound, Instahyre
-- [ ] Funding-signal boost: rank recently funded startups higher
+- [x] Funding-signal boost: rank recently funded startups higher, quoting the evidence
 - [ ] Postgres + scheduled worker + web dashboard + Telegram daily digest
 - [ ] Optional auto-apply behind a flag, only on low-risk portals, never LinkedIn
 
@@ -130,6 +143,7 @@ pytest -q && ruff check .
 - Scoring is keyword-based: it can't tell "Python required" from "Python nice to have".
 - The built-in company list is hand-picked, and a company that changes ATS drops out with a logged warning until its id is updated.
 - Visa offers are read from wording, so an unusual phrasing is treated as "no visa".
+- The funding signal only sees what a posting says about itself. Most postings say nothing, so a missing signal means "unknown", not "unfunded"; list rounds you know of under `preferences.funding`.
 - Salary is only scored when a board publishes it (most don't).
 - PDFs cover Western European text. A name or bullet in another script (Devanagari, for example) gets no PDF; the digest says so and the DOCX is still written.
 - PDF text is checked with the pypdf extractor, not inside a commercial ATS.
