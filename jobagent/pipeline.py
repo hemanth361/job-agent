@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import csv
 import logging
-from datetime import date
+from datetime import date, datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
@@ -16,7 +16,7 @@ import yaml
 
 from jobagent import outreach, render, scoring, sources, tailor
 from jobagent.llm import LLMChain
-from jobagent.models import Job
+from jobagent.models import Job, posting_url
 
 log = logging.getLogger(__name__)
 TRACKER_FIELDS = ["date", "key", "company", "role", "url", "source", "score", "remote", "status", "notes"]
@@ -61,7 +61,9 @@ class Tracker:
                 self.rows = list(csv.DictReader(f))
 
     def seen(self, job: Job) -> bool:
-        return any(r["key"] == job.key for r in self.rows)
+        """Same company + title, or the same posting URL (a role retitled on the same page is not new)."""
+        url_key = posting_url(job.url)
+        return any(r["key"] == job.key or (url_key and posting_url(r["url"]) == url_key) for r in self.rows)
 
     def add(self, job: Job, status: str, notes: str = "") -> None:
         self.rows.append({"date": date.today().isoformat(), "key": job.key, "company": job.company,
@@ -75,12 +77,18 @@ class Tracker:
             w.writeheader()
             w.writerows(self.rows)
 
+    def record_run(self, *args, **kwargs) -> None:
+        """Run history needs the database store; the CSV only keeps jobs."""
+
 
 def run(profile_path: Path, out_dir: Path, jobs: list[Job] | None = None, chain: LLMChain | None = None,
-        tailor_at: float = 70, priority_at: float = 80, repo_ok=repo_exists, limit: int = 30) -> Path:
+        tailor_at: float = 70, priority_at: float = 80, repo_ok=repo_exists, limit: int = 30,
+        tracker: Tracker | None = None) -> Path:
+    """`tracker` defaults to out_dir/tracker.csv; pass a store.Store to keep state in SQLite or Postgres."""
+    started = datetime.now(timezone.utc)
     profile = load_profile(profile_path)
     prefs = profile["preferences"]
-    tracker = Tracker(out_dir / "tracker.csv")
+    tracker = tracker if tracker is not None else Tracker(out_dir / "tracker.csv")
     if jobs is None:
         jobs = sources.discover(prefs.get("queries", ["qa automation", "sdet"]), boards=prefs.get("boards"))
 
@@ -146,6 +154,8 @@ def run(profile_path: Path, out_dir: Path, jobs: list[Job] | None = None, chain:
         lines += ["", "## Asked for, not in your profile", "Left out of the drafts. Prepare an honest answer.", *gaps]
     lines += ["", "Apply yourself from each link; drafts are never sent for you. "
               f"Sources: {', '.join(sorted({j.source for j in jobs})) or 'none'}."]
+    tracker.record_run(started, fetched=len(jobs), relevant=len(fresh), tailored=n_tailor,
+                       sources=sorted({j.source for j in jobs}))
     tracker.save()
     today.mkdir(parents=True, exist_ok=True)
     digest = today / "digest.md"

@@ -11,6 +11,19 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: jobagent
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: jobagent
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U jobagent" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # the store tests run on SQLite and, with this set, on Postgres too
+      JOBAGENT_TEST_PG_URL: postgresql://jobagent:ci-only-password@127.0.0.1:5432/jobagent
     strategy:
       matrix:
         python: ["3.10", "3.12"]
@@ -20,6 +33,6 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,db]"
       - run: ruff check .
-      - run: pytest -q
+      - run: pytest -q -rs

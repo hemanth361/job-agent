@@ -19,9 +19,11 @@ flowchart LR
     O --> EG[evidence guard<br/>each claim checked against its cited fact]
     EG --> N[cover_note.txt<br/>recruiter_email.txt]
     N --> DG
-    SC --> DG[digest.md + tracker.csv]
+    SC --> DG[digest.md]
+    SC --> ST[(tracker<br/>CSV, or SQLite / Postgres:<br/>jobs · status history · runs)]
     R --> DG
     DG --> H((human applies))
+    H -->|jobagent status KEY applied| ST
 ```
 
 ## How it works
@@ -39,6 +41,8 @@ flowchart LR
 | Outreach | Drafts a cover note and a short recruiter email; greeting, links, notice period and signature are added by code | Contact details never reach the LLM, and nothing is ever sent |
 | Evidence guard | Every paragraph cites the profile facts it uses, and is checked against *those* facts only; one failure and the whole document falls back to the deterministic draft | Prose embellishes more easily than a resume: "21%" is true of the load tests and false of the framework |
 | Skill gaps | Digest lists what a posting asks for that the profile lacks | Tells me what to prepare, instead of letting a draft paper over it |
+| Store | Optional SQLite or Postgres tracker (`--db`): every job, each status it has had, and a row per run. `jobagent status <key> interviewing` moves a job along `scored → tailored → applied → interviewing → offer`; an illegal jump such as `rejected → applied` needs `--force` and is logged | A CSV can say where a job is, not how it got there. The same database will feed the scheduled worker and dashboard |
+| De-dupe | A job is "seen" if the company and title match, *or* it has the same posting URL after tracking parameters are stripped | A role retitled on the same page used to come back as new. Placeholder URLs from manual rows ("naukri.com") never match |
 | Output | Single-column PDF and DOCX resume per job, built from one shared content list, a ranked digest, and a CSV tracker that de-dupes across days | Human-in-the-loop first; auto-apply is deliberately not implemented |
 
 ## Results from the first live run (2026-12-08)
@@ -97,6 +101,19 @@ Fifth live run (2026-12-15), after adding the funding signal, deterministic mode
 
 The boost is worth at most 4 of 100 points by design (the company weight was fixed at 10), so on this run it reordered the list but never decided whether a resume got tailored. Before release I ran the tests against two broken versions of the matcher; both slipped past the first draft of the tests, which now include a sentence for each.
 
+Sixth check (2026-12-17), after adding the database store, deterministic mode, on a local PostgreSQL 16:
+
+| Metric | Value |
+|---|---|
+| Rows in my real tracker.csv imported / exported back | 388 / 388, 0 field differences, on SQLite and Postgres |
+| Importing the same file a second time | 388 rows skipped, nothing duplicated |
+| Real-posting URLs the key-only de-dupe had missed | 6: one role retitled on the same page, five LinkedIn jobs logged twice by hand |
+| Placeholder URL that the first version wrongly treated as a posting | 1 (`linkedin.com/jobs-tracker?stage=applied`); fixed, now a test case |
+| Live run into Postgres | 2,079 fetched → 107 relevant → 11 tailored in 15 s; a same-day re-run tailored 0 |
+| Store tests | 46, run against both SQLite and Postgres (Postgres 16 service container in CI) |
+
+Only counts from the real tracker go in this README; the file itself stays on my machine.
+
 ### What the evidence guard catches
 
 | Draft says | Verdict |
@@ -118,6 +135,19 @@ cp profile.example.yaml profile.yaml               # your facts; git-ignored
 python -m jobagent run --profile profile.yaml --out out --no-llm   # deterministic, no keys needed
 ```
 
+Keep the tracker in a database instead of `out/tracker.csv` (optional):
+
+```bash
+pip install -e ".[db]"
+export JOBAGENT_DB_URL=sqlite:///jobs.db            # or postgresql://user:pass@127.0.0.1:5432/jobagent
+python -m jobagent import-csv out/tracker.csv       # once, keeps every row as history; safe to repeat
+python -m jobagent run --profile profile.yaml --out out --no-llm
+python -m jobagent status 3f2a9c applied --note "company site"   # 6+ characters of the key
+python -m jobagent history 3f2a9c
+python -m jobagent summary                          # jobs per status, last runs
+python -m jobagent export-csv tracker.csv           # same columns as before
+```
+
 LLM tailoring (optional): set `GEMINI_API_KEY` and/or `ANTHROPIC_API_KEY`. The chain order comes from `JOBAGENT_LLM_CHAIN` (default `gemini,claude`); models come from `JOBAGENT_GEMINI_MODEL` and `JOBAGENT_CLAUDE_MODEL`.
 
 ```bash
@@ -132,7 +162,8 @@ pytest -q && ruff check .
 - [x] PDF resume next to the DOCX, tested by extracting its text
 - [ ] More sources: Wellfound, Instahyre
 - [x] Funding-signal boost: rank recently funded startups higher, quoting the evidence
-- [ ] Postgres + scheduled worker + web dashboard + Telegram daily digest
+- [x] SQLite / Postgres store: status lifecycle with history, run log, CSV import and export
+- [ ] Scheduled worker + web dashboard + Telegram daily digest
 - [ ] Optional auto-apply behind a flag, only on low-risk portals, never LinkedIn
 
 ## Known limitations
@@ -147,4 +178,7 @@ pytest -q && ruff check .
 - Salary is only scored when a board publishes it (most don't).
 - PDFs cover Western European text. A name or bullet in another script (Devanagari, for example) gets no PDF; the digest says so and the DOCX is still written.
 - PDF text is checked with the pypdf extractor, not inside a commercial ATS.
+- The database schema is created on first use; there are no migrations yet (Alembic comes with the worker), so a schema change would mean export, recreate, import.
+- A job is new again if its company *and* title change *and* its URL does too.
+- Only the top `--limit` jobs (30) of a run are recorded, so lower-ranked jobs are reconsidered the next day, the same as with the CSV.
 - A resume that doesn't fit two pages at 9 pt is left longer and flagged in the digest, not cut.

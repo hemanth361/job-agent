@@ -6,9 +6,33 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 if TYPE_CHECKING:
     from jobagent.funding import Funding
+
+
+TRACKING_PARAMS = ("utm_", "ref", "source", "src", "gh_src", "lever-source", "trk")
+
+
+def posting_url(url: str) -> str | None:
+    """Comparable form of a job's own URL, or None when it isn't specific to one posting.
+
+    Tracking parameters are dropped so the same posting matches across boards and days. Placeholders
+    seen in the real tracker ("naukri.com", "naukri invite (Gmail)") and a bare careers page match nothing:
+    a real posting URL has a scheme and either two path segments or an id-like query value (one with a digit),
+    so "linkedin.com/jobs-tracker?stage=applied", also in the tracker, is not a posting either.
+    """
+    parts = urlsplit((url or "").strip())
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return None
+    query = sorted((k, v) for k, v in parse_qsl(parts.query) if not k.lower().startswith(TRACKING_PARAMS))
+    path = "/".join(seg for seg in parts.path.split("/") if seg)
+    has_id = any(any(c.isdigit() for c in v) for _, v in query)  # ?gh_jid=123 yes, ?stage=applied no
+    if path.count("/") < 1 and not has_id:
+        return None
+    host = parts.netloc.lower().removeprefix("www.")
+    return f"{host}/{path}" + (f"?{urlencode(query)}" if query else "")
 
 
 @dataclass
