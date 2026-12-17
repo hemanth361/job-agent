@@ -26,6 +26,8 @@ def db_url(request, tmp_path):
     from sqlalchemy import create_engine
     engine = create_engine(engine_url(PG))
     meta.drop_all(engine)  # each test starts from an empty schema
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
     engine.dispose()
     return PG
 

@@ -7,8 +7,9 @@ that follow the real application lifecycle.
 from __future__ import annotations
 
 import csv
+import logging
 from collections import Counter
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy import (
@@ -26,9 +27,11 @@ from sqlalchemy import (
     create_engine,
     func,
     insert,
+    inspect,
     select,
     update,
 )
+from sqlalchemy.exc import IntegrityError
 
 from jobagent.models import Job, posting_url
 
@@ -79,7 +82,19 @@ runs_t = Table(
     Column("relevant", Integer, nullable=False),
     Column("tailored", Integer, nullable=False),
     Column("sources", Text, nullable=False, default=""),
+    Column("status", String(16), nullable=False, default="ok"),  # ok | failed
+    Column("trigger", String(16), nullable=False, default="manual"),  # manual | worker
+    Column("error", Text, nullable=False, default=""),
 )
+leases_t = Table(
+    "leases", meta,
+    Column("name", String(64), primary_key=True),
+    Column("holder", String(200), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+)
+MIGRATIONS = Path(__file__).parent / "migrations"
+FIRST_REVISION = "0001"  # the schema databases had before migrations existed
+log = logging.getLogger(__name__)
 
 
 class StatusError(ValueError):
@@ -99,10 +114,44 @@ def now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def utc(dt: datetime) -> datetime:
+    """SQLite hands back naive datetimes; everything is stored in UTC."""
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
+def alembic_config(conn):
+    from alembic.config import Config
+
+    cfg = Config()
+    cfg.set_main_option("script_location", MIGRATIONS.as_posix())
+    cfg.attributes["connection"] = conn
+    return cfg
+
+
+def migrate(engine, revision: str = "head") -> str | None:
+    """Upgrade the schema to `revision` with Alembic and return the revision it is at.
+
+    A database made before migrations existed (tables but no alembic_version) is stamped at 0001 first,
+    so trackers from 2026-12-17 upgrade in place instead of needing export, recreate, import.
+    """
+    from alembic import command
+    from alembic.runtime.migration import MigrationContext
+
+    with engine.begin() as conn:
+        cfg = alembic_config(conn)
+        tables = set(inspect(conn).get_table_names())
+        if "jobs" in tables and "alembic_version" not in tables:
+            log.info("database predates migrations: stamping %s", FIRST_REVISION)
+            command.stamp(cfg, FIRST_REVISION)
+        command.upgrade(cfg, revision)
+        return MigrationContext.configure(conn).get_current_revision()
+
+
 class Store:
     def __init__(self, url: str):
         self.engine = create_engine(engine_url(url), future=True)
-        meta.create_all(self.engine)
+        migrate(self.engine)
+        self.trigger = "manual"  # the worker sets "worker" so the run log says who started each run
         self.conn = self.engine.connect()
         self.tx = self.conn.begin()
         self._added = 0
@@ -142,10 +191,49 @@ class Store:
 
     # --- what the CSV can't do -------------------------------------------------------------
     def record_run(self, started_at: datetime, fetched: int, relevant: int, tailored: int,
-                   sources: list[str]) -> None:
+                   sources: list[str], status: str = "ok", error: str = "") -> None:
         self.conn.execute(insert(runs_t).values(started_at=started_at, finished_at=now(), fetched=fetched,
                                                 relevant=relevant, tailored=tailored,
-                                                sources=",".join(sorted(sources))))
+                                                sources=",".join(sorted(sources)), status=status,
+                                                trigger=self.trigger, error=error[:2000]))
+
+    def record_failure(self, started_at: datetime, error: str) -> None:
+        """Drop a failed run's half-written jobs (the retry reconsiders them) but keep the failure."""
+        self.tx.rollback()
+        self.tx = self.conn.begin()
+        self.record_run(started_at, 0, 0, 0, [], status="failed", error=error)
+        self.save()
+
+    def last_ok_run(self) -> datetime | None:
+        """Start time of the latest successful run, manual or scheduled."""
+        at = self.conn.execute(select(func.max(runs_t.c.started_at)).where(runs_t.c.status == "ok")).scalar()
+        return utc(at) if at else None
+
+    # --- one worker at a time ----------------------------------------------------------------
+    def acquire_lease(self, name: str, holder: str, ttl: timedelta) -> bool:
+        """Take (or renew) a named lease. False while another holder's lease is unexpired.
+
+        A table row rather than a Postgres advisory lock: it works the same on SQLite,
+        and a crashed worker's lease simply expires.
+        """
+        self.save()  # never lose pending work to the rollback below
+        t = now()
+        taken = self.conn.execute(update(leases_t).where(
+            (leases_t.c.name == name) & ((leases_t.c.expires_at < t) | (leases_t.c.holder == holder))
+        ).values(holder=holder, expires_at=t + ttl)).rowcount
+        if not taken:
+            try:
+                self.conn.execute(insert(leases_t).values(name=name, holder=holder, expires_at=t + ttl))
+            except IntegrityError:  # the row exists and someone else holds it
+                self.tx.rollback()
+                self.tx = self.conn.begin()
+                return False
+        self.save()
+        return True
+
+    def release_lease(self, name: str, holder: str) -> None:
+        self.conn.execute(leases_t.delete().where((leases_t.c.name == name) & (leases_t.c.holder == holder)))
+        self.save()
 
     def resolve(self, ref: str) -> dict:
         """A full key, or a unique prefix of at least 6 characters."""

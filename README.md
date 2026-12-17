@@ -24,6 +24,8 @@ flowchart LR
     R --> DG
     DG --> H((human applies))
     H -->|jobagent status KEY applied| ST
+    W[worker<br/>daily at 09:00 IST<br/>lease · retries] -->|runs pipeline| D
+    ST -->|last successful run| W
 ```
 
 ## How it works
@@ -41,7 +43,9 @@ flowchart LR
 | Outreach | Drafts a cover note and a short recruiter email; greeting, links, notice period and signature are added by code | Contact details never reach the LLM, and nothing is ever sent |
 | Evidence guard | Every paragraph cites the profile facts it uses, and is checked against *those* facts only; one failure and the whole document falls back to the deterministic draft | Prose embellishes more easily than a resume: "21%" is true of the load tests and false of the framework |
 | Skill gaps | Digest lists what a posting asks for that the profile lacks | Tells me what to prepare, instead of letting a draft paper over it |
-| Store | Optional SQLite or Postgres tracker (`--db`): every job, each status it has had, and a row per run. `jobagent status <key> interviewing` moves a job along `scored → tailored → applied → interviewing → offer`; an illegal jump such as `rejected → applied` needs `--force` and is logged | A CSV can say where a job is, not how it got there. The same database will feed the scheduled worker and dashboard |
+| Store | Optional SQLite or Postgres tracker (`--db`): every job, each status it has had, and a row per run. `jobagent status <key> interviewing` moves a job along `scored → tailored → applied → interviewing → offer`; an illegal jump such as `rejected → applied` needs `--force` and is logged | A CSV can say where a job is, not how it got there. The same database feeds the scheduled worker and, next, the dashboard |
+| Migrations | Alembic, applied automatically when the store opens; a database from before migrations existed is recognised and upgraded in place | A test compares the migrated schema with the one the code uses, so a column added without a migration fails CI |
+| Worker | `jobagent worker` runs the pipeline daily at a local time. A slot is due until a successful run (manual or scheduled) starts after it, so a late start or a laptop asleep at 09:00 catches up at once. Failures are logged with the error and retried twice, 15 min apart, then it waits for tomorrow. A lease row keeps two workers from running at once and expires on its own if one dies | State lives in the run log, not in the process: `--once` from cron or Task Scheduler every hour behaves the same as a long-running worker |
 | De-dupe | A job is "seen" if the company and title match, *or* it has the same posting URL after tracking parameters are stripped | A role retitled on the same page used to come back as new. Placeholder URLs from manual rows ("naukri.com") never match |
 | Output | Single-column PDF and DOCX resume per job, built from one shared content list, a ranked digest, and a CSV tracker that de-dupes across days | Human-in-the-loop first; auto-apply is deliberately not implemented |
 
@@ -114,6 +118,16 @@ Sixth check (2026-12-17), after adding the database store, deterministic mode, o
 
 Only counts from the real tracker go in this README; the file itself stays on my machine.
 
+Seventh check (2026-12-17), after adding migrations and the worker, on a local PostgreSQL 16:
+
+| Metric | Value |
+|---|---|
+| Two `worker --once` processes started 2 s apart on one database | first ran (2,077 fetched → 107 relevant → 11 tailored in 15 s); second saw the lease and backed off; a third call was idle |
+| Databases written by the previous release (SQLite and Postgres), opened by this one | stamped at 0001, upgraded to 0002, job and run rows kept; old runs read as `ok` / `manual` |
+| Migration 0001 vs the schema the previous release created | no differences on either database |
+| Deliberately broken versions of the code run against the new tests | 8 of 8 caught (lease renewal, rollback of a failed run, due-time boundary, give-up, lease release, sleep cap, unmigrated column, failed runs counted as ok) |
+| Tests | 282 passing, 0 skipped with Postgres; new worker and migration tests run on both databases |
+
 ### What the evidence guard catches
 
 | Draft says | Verdict |
@@ -146,7 +160,11 @@ python -m jobagent status 3f2a9c applied --note "company site"   # 6+ characters
 python -m jobagent history 3f2a9c
 python -m jobagent summary                          # jobs per status, last runs
 python -m jobagent export-csv tracker.csv           # same columns as before
+python -m jobagent worker --profile profile.yaml --out out --at 09:00 --tz Asia/Kolkata   # daily; Ctrl+C stops
+python -m jobagent worker --profile profile.yaml --out out --once   # from cron / Task Scheduler, e.g. hourly
 ```
+
+The schema migrates itself when any command opens the database. `summary` shows each run's trigger (`manual` or `worker`) and the error of any failed run.
 
 LLM tailoring (optional): set `GEMINI_API_KEY` and/or `ANTHROPIC_API_KEY`. The chain order comes from `JOBAGENT_LLM_CHAIN` (default `gemini,claude`); models come from `JOBAGENT_GEMINI_MODEL` and `JOBAGENT_CLAUDE_MODEL`.
 
@@ -163,7 +181,8 @@ pytest -q && ruff check .
 - [ ] More sources: Wellfound, Instahyre
 - [x] Funding-signal boost: rank recently funded startups higher, quoting the evidence
 - [x] SQLite / Postgres store: status lifecycle with history, run log, CSV import and export
-- [ ] Scheduled worker + web dashboard + Telegram daily digest
+- [x] Alembic migrations + scheduled worker (daily slot, catch-up, retries, single-runner lease)
+- [ ] Web dashboard + Telegram daily digest
 - [ ] Optional auto-apply behind a flag, only on low-risk portals, never LinkedIn
 
 ## Known limitations
@@ -178,7 +197,8 @@ pytest -q && ruff check .
 - Salary is only scored when a board publishes it (most don't).
 - PDFs cover Western European text. A name or bullet in another script (Devanagari, for example) gets no PDF; the digest says so and the DOCX is still written.
 - PDF text is checked with the pypdf extractor, not inside a commercial ATS.
-- The database schema is created on first use; there are no migrations yet (Alembic comes with the worker), so a schema change would mean export, recreate, import.
+- The worker runs in one process at one time per database; it is not a queue. If the database itself goes away mid-run, the worker exits (restart it from Task Scheduler / systemd) instead of retrying.
+- A manual `run` doesn't take the worker's lease, so starting one by hand while the worker is mid-run can tailor the same job twice.
 - A job is new again if its company *and* title change *and* its URL does too.
 - Only the top `--limit` jobs (30) of a run are recorded, so lower-ranked jobs are reconsidered the next day, the same as with the CSV.
 - A resume that doesn't fit two pages at 9 pt is left longer and flagged in the digest, not cut.

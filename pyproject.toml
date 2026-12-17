@@ -13,7 +13,7 @@ dependencies = [
 [project.optional-dependencies]
 claude = ["anthropic>=1.0"]
 dev = ["pytest>=8.3", "ruff>=0.8", "pypdf>=5.0"]
-db = ["sqlalchemy>=2.0", "psycopg[binary]>=3.2"]
+db = ["sqlalchemy>=2.0", "psycopg[binary]>=3.2", "alembic>=1.13", "tzdata>=2024.1"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -30,5 +30,8 @@ select = ["E", "F", "W", "I", "B", "UP", "BLE", "RUF100"]
 requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools]
-packages = ["jobagent"]
+[tool.setuptools.packages.find]
+include = ["jobagent*"]
+
+[tool.setuptools.package-data]
+"jobagent.migrations" = ["*.py", "versions/*.py"]
