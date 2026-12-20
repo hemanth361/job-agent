@@ -66,10 +66,12 @@ class Worker:
 
     def __init__(self, store: Store, task: Callable[[], object], schedule: Schedule, holder: str | None = None,
                  clock: Callable[[], datetime] = now, retries: int = 2,
-                 retry_delay: timedelta = timedelta(minutes=15), lease_ttl: timedelta = timedelta(hours=2)):
+                 retry_delay: timedelta = timedelta(minutes=15), lease_ttl: timedelta = timedelta(hours=2),
+                 alert: Callable[[int, str, datetime], None] | None = None):
         self.store, self.task, self.schedule, self.clock = store, task, schedule, clock
         self.holder = holder or default_holder()
         self.retries, self.retry_delay, self.lease_ttl = retries, retry_delay, lease_ttl
+        self.alert = alert  # called once when a day's retries run out: (failures, last error, next slot)
         self.failures = 0  # consecutive failures for the current slot
         self.gave_up_on: datetime | None = None
         store.trigger = "worker"
@@ -91,11 +93,13 @@ class Worker:
         try:
             self.task()
         except Exception as err:  # noqa: BLE001 - a worker must log any failure and keep its schedule
-            self.store.record_failure(started, f"{type(err).__name__}: {err}")
+            error = f"{type(err).__name__}: {err}"
+            self.store.record_failure(started, error)
             self.failures += 1
             if self.failures > self.retries:
-                log.error("run failed %d times; giving up until %s", self.failures,
-                          self.schedule.next_slot(t).isoformat())
+                next_slot = self.schedule.next_slot(t)
+                log.error("run failed %d times; giving up until %s", self.failures, next_slot.isoformat())
+                self._alert(self.failures, error, next_slot)
                 self.gave_up_on, self.failures = slot, 0
                 return "failed", until_next
             log.warning("run failed (%s); retry %d/%d in %s", err, self.failures, self.retries, self.retry_delay)
@@ -104,6 +108,14 @@ class Worker:
             self.store.release_lease(LEASE, self.holder)
         self.failures = 0
         return "ran", self.schedule.next_slot(self.clock()) - self.clock()
+
+    def _alert(self, failures: int, error: str, next_slot: datetime) -> None:
+        if self.alert is None:
+            return
+        try:
+            self.alert(failures, error, next_slot)
+        except Exception as err:  # noqa: BLE001 - a broken notifier must not stop the schedule
+            log.error("could not send the failure alert: %s", err)
 
     def serve(self, sleep: Callable[[float], None], max_ticks: int | None = None,
               max_sleep: timedelta = timedelta(hours=1)) -> None:

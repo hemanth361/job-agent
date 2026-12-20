@@ -6,6 +6,7 @@ and LinkedIn auto-apply is never allowed.
 from __future__ import annotations
 
 import csv
+import json
 import logging
 from datetime import date, datetime, timezone
 from functools import lru_cache
@@ -160,4 +161,11 @@ def run(profile_path: Path, out_dir: Path, jobs: list[Job] | None = None, chain:
     today.mkdir(parents=True, exist_ok=True)
     digest = today / "digest.md"
     digest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # The same run as data, for notifiers (Telegram) that must not parse the Markdown.
+    summary = {"date": date.today().isoformat(), "found": len(jobs), "relevant": len(fresh),
+               "tailor_at": tailor_at, "priority_at": priority_at, "n_tailor": n_tailor, "n_priority": n_priority,
+               "jobs": [{"score": j.score, "title": j.title, "company": j.company, "location": short_location(j),
+                         "url": j.url, "source": j.source} for j in ranked],
+               "funded": len(funded), "fact_guard": len(notes), "skill_gaps": len(gaps)}
+    (today / "digest.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     return digest

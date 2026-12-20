@@ -7,6 +7,10 @@
     python -m jobagent import-csv out/tracker.csv --db ...
     python -m jobagent export-csv tracker.csv --db ...
     python -m jobagent worker --profile profile.yaml --db ... --at 09:00 --tz Asia/Kolkata [--once]
+    python -m jobagent notify out/2026-12-20/digest.json [--dry-run]   # (re)send a digest to Telegram
+
+`run` and `worker` take --telegram to send the digest (and, for the worker, a give-up alert) to the chat
+in $TELEGRAM_CHAT_ID through the bot in $TELEGRAM_BOT_TOKEN.
 
 --db takes a SQLite path or URL, or a postgresql:// URL; it defaults to $JOBAGENT_DB_URL.
 Without either, `run` keeps using out/tracker.csv as before.
@@ -30,6 +34,29 @@ def _store(args):
     return Store(args.db)
 
 
+def _telegram(args):
+    """The Telegram client when --telegram was given, else None; exits early if it is not configured."""
+    if not getattr(args, "telegram", False):
+        return None
+    from jobagent.telegram import Telegram
+    client = Telegram.from_env()
+    if client is None:
+        sys.exit("--telegram needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID")
+    return client
+
+
+def _deliver(client, digest: Path) -> str | None:
+    """Send digest.json next to digest.md. Returns an error message instead of raising: the run itself worked."""
+    from jobagent.telegram import TelegramError, send_digest
+    try:
+        n = send_digest(client, digest.with_suffix(".json"))
+    except (TelegramError, OSError, ValueError) as err:
+        logging.getLogger("jobagent.telegram").error("digest not delivered: %s", err)
+        return str(err)
+    print(f"telegram: sent {n} message(s)")
+    return None
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="jobagent")
     db = argparse.ArgumentParser(add_help=False)
@@ -43,6 +70,7 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--no-llm", action="store_true", help="deterministic tailoring only")
     r.add_argument("--tailor-at", type=float, default=70)
     r.add_argument("--limit", type=int, default=30)
+    r.add_argument("--telegram", action="store_true", help="send the digest to Telegram (see `notify`)")
 
     s = sub.add_parser("status", parents=[db], help="set a job's status, e.g. applied or interviewing")
     s.add_argument("key", help="job key from the tracker (6+ characters)")
@@ -68,15 +96,26 @@ def main(argv: list[str] | None = None) -> None:
     w.add_argument("--tz", default="Asia/Kolkata", help="IANA time zone for --at (default Asia/Kolkata)")
     w.add_argument("--retries", type=int, default=2, help="retries after a failed run, per day (default 2)")
     w.add_argument("--retry-minutes", type=float, default=15)
+    w.add_argument("--telegram", action="store_true",
+                   help="send each digest, and an alert when a day's retries run out, to Telegram")
     w.add_argument("--once", action="store_true",
                    help="run if today's slot is due, then exit (for cron or Windows Task Scheduler)")
+
+    n = sub.add_parser("notify", help="send a digest.json to Telegram, or print the message with --dry-run")
+    n.add_argument("digest", type=Path, help="out/<date>/digest.json (digest.md is accepted too)")
+    n.add_argument("--dry-run", action="store_true", help="print the message instead of sending it")
 
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
+    if args.cmd == "notify":
+        _notify(args)
+        return
+
     if args.cmd == "run":
         from jobagent.llm import LLMChain
         from jobagent.pipeline import run
+        client = _telegram(args)
         store = _store(args) if args.db else None
         try:
             digest = run(args.profile, args.out, chain=None if args.no_llm else LLMChain(),
@@ -85,6 +124,8 @@ def main(argv: list[str] | None = None) -> None:
             if store:
                 store.close()
         print(f"digest: {digest}")
+        if client and (err := _deliver(client, digest)):
+            sys.exit(f"digest written, but not delivered to Telegram: {err}")
         return
 
     if args.cmd == "worker":
@@ -133,13 +174,24 @@ def _worker(args) -> None:
     if not args.db:
         sys.exit("the worker keeps its schedule in the database: give --db or set JOBAGENT_DB_URL")
     schedule = Schedule.parse(args.at, args.tz)
+    client = _telegram(args)
     store = _store(args)
 
     def task():
-        run(args.profile, args.out, chain=None if args.no_llm else LLMChain(), tailor_at=args.tailor_at,
-            limit=args.limit, tracker=store)
+        digest = run(args.profile, args.out, chain=None if args.no_llm else LLMChain(), tailor_at=args.tailor_at,
+                     limit=args.limit, tracker=store)
+        if client:
+            _deliver(client, digest)  # a delivery failure is logged; it must not make the run retry
 
-    worker = Worker(store, task, schedule, retries=args.retries, retry_delay=timedelta(minutes=args.retry_minutes))
+    alert = None
+    if client:
+        from jobagent.telegram import format_alert
+
+        def alert(failures, error, next_slot):
+            client.send(format_alert(failures, error, f"{next_slot:%Y-%m-%d %H:%M} {args.tz}"))
+
+    worker = Worker(store, task, schedule, retries=args.retries, retry_delay=timedelta(minutes=args.retry_minutes),
+                    alert=alert)
     try:
         if args.once:
             outcome, wait = worker.tick()
@@ -153,6 +205,27 @@ def _worker(args) -> None:
         print("worker stopped")
     finally:
         store.close()
+
+
+def _notify(args) -> None:
+    import json
+
+    from jobagent.telegram import Telegram, format_digest
+    path = args.digest.with_suffix(".json")
+    try:
+        text = format_digest(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, KeyError) as err:
+        sys.exit(f"cannot read {path}: {err}")
+    if args.dry_run:
+        if hasattr(sys.stdout, "reconfigure"):  # a Windows console is cp1252 and can't print ≥ or ⭐
+            sys.stdout.reconfigure(encoding="utf-8")
+        print(text)
+        return
+    client = Telegram.from_env()
+    if client is None:
+        sys.exit("notify needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID (or use --dry-run)")
+    if err := _deliver(client, path):
+        sys.exit(f"not delivered: {err}")
 
 
 if __name__ == "__main__":

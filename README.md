@@ -26,6 +26,8 @@ flowchart LR
     H -->|jobagent status KEY applied| ST
     W[worker<br/>daily at 09:00 IST<br/>lease · retries] -->|runs pipeline| D
     ST -->|last successful run| W
+    DG -->|digest.json| TG[Telegram bot<br/>summary to your chat<br/>alert when retries run out]
+    W -.->|gave up today| TG
 ```
 
 ## How it works
@@ -46,6 +48,7 @@ flowchart LR
 | Store | Optional SQLite or Postgres tracker (`--db`): every job, each status it has had, and a row per run. `jobagent status <key> interviewing` moves a job along `scored → tailored → applied → interviewing → offer`; an illegal jump such as `rejected → applied` needs `--force` and is logged | A CSV can say where a job is, not how it got there. The same database feeds the scheduled worker and, next, the dashboard |
 | Migrations | Alembic, applied automatically when the store opens; a database from before migrations existed is recognised and upgraded in place | A test compares the migrated schema with the one the code uses, so a column added without a migration fails CI |
 | Worker | `jobagent worker` runs the pipeline daily at a local time. A slot is due until a successful run (manual or scheduled) starts after it, so a late start or a laptop asleep at 09:00 catches up at once. Failures are logged with the error and retried twice, 15 min apart, then it waits for tomorrow. A lease row keeps two workers from running at once and expires on its own if one dies | State lives in the run log, not in the process: `--once` from cron or Task Scheduler every hour behaves the same as a long-running worker |
+| Telegram | `--telegram` on `run` or `worker` sends a short summary (counts, the jobs at ≥ 70 with links, how many have funding signals or skill gaps) to your own chat through a bot; the worker also sends one alert when a day's retries run out. Built from a `digest.json` the pipeline writes next to `digest.md`, as Telegram HTML with every value escaped; long digests split at line ends under the 4,096-character limit. Rate limits wait as told (up to 60 s), 5xx is retried, 4xx fails at once, and the bot token is redacted from every error | You see the day's best roles on your phone without opening a file. It carries only what's already public in the postings: never resume text, drafts or file paths. A failed delivery is logged and doesn't fail the run, because a re-run would find nothing new |
 | De-dupe | A job is "seen" if the company and title match, *or* it has the same posting URL after tracking parameters are stripped | A role retitled on the same page used to come back as new. Placeholder URLs from manual rows ("naukri.com") never match |
 | Output | Single-column PDF and DOCX resume per job, built from one shared content list, a ranked digest, and a CSV tracker that de-dupes across days | Human-in-the-loop first; auto-apply is deliberately not implemented |
 
@@ -128,6 +131,16 @@ Seventh check (2026-12-17), after adding migrations and the worker, on a local P
 | Deliberately broken versions of the code run against the new tests | 8 of 8 caught (lease renewal, rollback of a failed run, due-time boundary, give-up, lease release, sleep cap, unmigrated column, failed runs counted as ok) |
 | Tests | 282 passing, 0 skipped with Postgres; new worker and migration tests run on both databases |
 
+Eighth check (2026-12-20), the Telegram digest, built from a live run (no LLM):
+
+| Metric | Value |
+|---|---|
+| Live run | 2,059 fetched → 111 relevant & new → 13 at ≥ 70 (3 at ≥ 80) in 14 s |
+| Message for that run (`notify --dry-run`) | 2,146 characters, one message: 10 jobs listed + "and 3 more", 4 funding signals, 10 with skill gaps; every count equal to `digest.md` |
+| Bug found by that dry run | printing the message crashed on a Windows console (cp1252 can't encode ≥ or ⭐); fixed, with a test |
+| Deliberately broken versions of the new code | 2 of the first 6 survived (token left in connection-error messages; a job exactly at 70 dropped); tests tightened, then 7 of 7 caught |
+| Real delivery to Telegram | not yet: needs a bot token. All HTTP behaviour is tested with scripted replies |
+
 ### What the evidence guard catches
 
 | Draft says | Verdict |
@@ -164,6 +177,15 @@ python -m jobagent worker --profile profile.yaml --out out --at 09:00 --tz Asia/
 python -m jobagent worker --profile profile.yaml --out out --once   # from cron / Task Scheduler, e.g. hourly
 ```
 
+Daily digest on Telegram (optional): create a bot with @BotFather, send it any message, then read your chat id from `https://api.telegram.org/bot<token>/getUpdates`.
+
+```bash
+export TELEGRAM_BOT_TOKEN=123456:ABC...  TELEGRAM_CHAT_ID=987654321
+python -m jobagent notify out/2026-12-20/digest.json --dry-run   # see the message first
+python -m jobagent run --profile profile.yaml --out out --telegram
+python -m jobagent worker --profile profile.yaml --out out --once --telegram
+```
+
 The schema migrates itself when any command opens the database. `summary` shows each run's trigger (`manual` or `worker`) and the error of any failed run.
 
 LLM tailoring (optional): set `GEMINI_API_KEY` and/or `ANTHROPIC_API_KEY`. The chain order comes from `JOBAGENT_LLM_CHAIN` (default `gemini,claude`); models come from `JOBAGENT_GEMINI_MODEL` and `JOBAGENT_CLAUDE_MODEL`.
@@ -182,7 +204,8 @@ pytest -q && ruff check .
 - [x] Funding-signal boost: rank recently funded startups higher, quoting the evidence
 - [x] SQLite / Postgres store: status lifecycle with history, run log, CSV import and export
 - [x] Alembic migrations + scheduled worker (daily slot, catch-up, retries, single-runner lease)
-- [ ] Web dashboard + Telegram daily digest
+- [x] Telegram daily digest (summary after each run, alert when the worker gives up for the day)
+- [ ] Web dashboard
 - [ ] Optional auto-apply behind a flag, only on low-risk portals, never LinkedIn
 
 ## Known limitations
@@ -198,6 +221,7 @@ pytest -q && ruff check .
 - PDFs cover Western European text. A name or bullet in another script (Devanagari, for example) gets no PDF; the digest says so and the DOCX is still written.
 - PDF text is checked with the pypdf extractor, not inside a commercial ATS.
 - The worker runs in one process at one time per database; it is not a queue. If the database itself goes away mid-run, the worker exits (restart it from Task Scheduler / systemd) instead of retrying.
+- Telegram delivery isn't recorded in the run log: a failed send is in the worker's log only (`notify` resends a day's digest).
 - A manual `run` doesn't take the worker's lease, so starting one by hand while the worker is mid-run can tailor the same job twice.
 - A job is new again if its company *and* title change *and* its URL does too.
 - Only the top `--limit` jobs (30) of a run are recorded, so lower-ranked jobs are reconsidered the next day, the same as with the CSV.

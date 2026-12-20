@@ -228,3 +228,47 @@ def test_cli_worker_needs_a_database(monkeypatch):
     monkeypatch.delenv("JOBAGENT_DB_URL", raising=False)
     with pytest.raises(SystemExit, match="schedule in the database"):
         main(["worker", "--profile", str(EXAMPLE), "--once"])
+
+
+def test_alert_is_sent_once_when_a_days_retries_run_out(db_url):  # noqa: F811
+    s = Store(db_url)
+    clock = Clock(ist(2026, 12, 18, 9, 0))
+    task, _ = recording_task(s, clock, fail_times=10)
+    alerts = []
+    w = Worker(s, task, NINE, holder="w1", clock=clock, retries=1, alert=lambda *a: alerts.append(a))
+    w.tick()
+    assert alerts == []  # a retry is still coming
+    clock.t += timedelta(minutes=15)
+    w.tick()
+    clock.t += timedelta(minutes=15)
+    assert w.tick()[0] == "gave-up"
+    assert alerts == [(2, "ConnectionError: job board down", datetime(2026, 12, 19, 9, 0, tzinfo=IST))]
+    s.close()
+
+
+def test_broken_alert_does_not_stop_the_worker(db_url):  # noqa: F811
+    s = Store(db_url)
+    clock = Clock(ist(2026, 12, 18, 9, 0))
+    task, _ = recording_task(s, clock, fail_times=10)
+
+    def broken(*_):
+        raise RuntimeError("telegram down")
+    w = Worker(s, task, NINE, holder="w1", clock=clock, retries=0, alert=broken)
+    assert w.tick() == ("failed", timedelta(hours=24))
+    assert w.tick()[0] == "gave-up"
+    s.close()
+
+
+def test_cli_worker_telegram_failure_does_not_fail_the_run(db_url, tmp_path, monkeypatch, capsys):  # noqa: F811
+    from jobagent.telegram import Telegram, TelegramError
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "1:test")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+
+    def down(self, text):
+        raise TelegramError("HTTP 400: Bad Request: chat not found")
+    monkeypatch.setattr(Telegram, "send", down)
+    main(["worker", "--profile", str(EXAMPLE), "--out", str(tmp_path), "--db", db_url, "--once", "--no-llm",
+          "--at", "00:00", "--tz", "UTC", "--telegram"])
+    assert capsys.readouterr().out.startswith("ran;")  # a re-run would find nothing new, so don't retry
+    assert [r["status"] for r in Store(db_url).runs()] == ["ok"]
