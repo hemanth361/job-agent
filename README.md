@@ -28,6 +28,8 @@ flowchart LR
     ST -->|last successful run| W
     DG -->|digest.json| TG[Telegram bot<br/>summary to your chat<br/>alert when retries run out]
     W -.->|gave up today| TG
+    ST <-->|jobs · history · funnel · runs<br/>status changes, same lifecycle rules| API[jobagent serve<br/>FastAPI JSON API]
+    API --> UI[dashboard<br/>Next.js, next]
 ```
 
 ## How it works
@@ -45,10 +47,11 @@ flowchart LR
 | Outreach | Drafts a cover note and a short recruiter email; greeting, links, notice period and signature are added by code | Contact details never reach the LLM, and nothing is ever sent |
 | Evidence guard | Every paragraph cites the profile facts it uses, and is checked against *those* facts only; one failure and the whole document falls back to the deterministic draft | Prose embellishes more easily than a resume: "21%" is true of the load tests and false of the framework |
 | Skill gaps | Digest lists what a posting asks for that the profile lacks | Tells me what to prepare, instead of letting a draft paper over it |
-| Store | Optional SQLite or Postgres tracker (`--db`): every job, each status it has had, and a row per run. `jobagent status <key> interviewing` moves a job along `scored → tailored → applied → interviewing → offer`; an illegal jump such as `rejected → applied` needs `--force` and is logged | A CSV can say where a job is, not how it got there. The same database feeds the scheduled worker and, next, the dashboard |
+| Store | Optional SQLite or Postgres tracker (`--db`): every job, each status it has had, and a row per run. `jobagent status <key> interviewing` moves a job along `scored → tailored → applied → interviewing → offer`; an illegal jump such as `rejected → applied` needs `--force` and is logged | A CSV can say where a job is, not how it got there. The same database feeds the scheduled worker and the dashboard API |
 | Migrations | Alembic, applied automatically when the store opens; a database from before migrations existed is recognised and upgraded in place | A test compares the migrated schema with the one the code uses, so a column added without a migration fails CI |
 | Worker | `jobagent worker` runs the pipeline daily at a local time. A slot is due until a successful run (manual or scheduled) starts after it, so a late start or a laptop asleep at 09:00 catches up at once. Failures are logged with the error and retried twice, 15 min apart, then it waits for tomorrow. A lease row keeps two workers from running at once and expires on its own if one dies | State lives in the run log, not in the process: `--once` from cron or Task Scheduler every hour behaves the same as a long-running worker |
 | Telegram | `--telegram` on `run` or `worker` sends a short summary (counts, the jobs at ≥ 70 with links, how many have funding signals or skill gaps) to your own chat through a bot; the worker also sends one alert when a day's retries run out. Built from a `digest.json` the pipeline writes next to `digest.md`, as Telegram HTML with every value escaped; long digests split at line ends under the 4,096-character limit. Rate limits wait as told (up to 60 s), 5xx is retried, 4xx fails at once, and the bot token is redacted from every error | You see the day's best roles on your phone without opening a file. It carries only what's already public in the postings: never resume text, drafts or file paths. A failed delivery is logged and doesn't fail the run, because a re-run would find nothing new |
+| Dashboard API | `jobagent serve` puts a JSON API (OpenAPI docs at `/docs`) over the store: jobs with filter, search, sort and paging; one job with its history and the moves it may make; status changes; a funnel (tracked → tailored → applied → interviewing → offer) with response rate; per-day activity in your time zone; the run log | Every write goes through the same `Store.set_status` as the CLI, so an illegal jump is a 409 unless `force` is sent. It binds to 127.0.0.1, and refuses any other address unless `JOBAGENT_API_TOKEN` is set, which then guards every route except `/api/health`: the tracker is personal data |
 | De-dupe | A job is "seen" if the company and title match, *or* it has the same posting URL after tracking parameters are stripped | A role retitled on the same page used to come back as new. Placeholder URLs from manual rows ("naukri.com") never match |
 | Output | Single-column PDF and DOCX resume per job, built from one shared content list, a ranked digest, and a CSV tracker that de-dupes across days | Human-in-the-loop first; auto-apply is deliberately not implemented |
 
@@ -186,6 +189,27 @@ python -m jobagent run --profile profile.yaml --out out --telegram
 python -m jobagent worker --profile profile.yaml --out out --once --telegram
 ```
 
+Dashboard API (the web UI is next on the roadmap):
+
+```bash
+pip install -e ".[db,api]"
+python -m jobagent serve --db jobs.db --port 8000   # http://127.0.0.1:8000/docs
+curl "http://127.0.0.1:8000/api/jobs?status=tailored&min_score=70&sort=score"
+curl -X POST http://127.0.0.1:8000/api/jobs/3f2a9c/status -H "Content-Type: application/json" \
+     -d '{"status": "applied", "note": "company site"}'      # 409 if the lifecycle doesn't allow it
+```
+
+| Route | Returns |
+|---|---|
+| `GET /api/jobs` | `status` (repeatable), `q`, `min_score`, `remote`, `sort` (score · updated · first_seen · company), `order`, `limit` ≤ 200, `offset` → `{total, items}` |
+| `GET /api/jobs/{key}` | job + `history` + `next` (moves allowed without force); 6+ characters of the key |
+| `POST /api/jobs/{key}/status` | `{status, note, force}` → updated job; 404 unknown key, 409 illegal or same status, 422 unknown status |
+| `GET /api/summary` | totals per status, funnel, response rate, last run |
+| `GET /api/activity?days=30&tz=Asia/Kolkata` | one row per local day: new jobs, applied, interviewing, rejected |
+| `GET /api/runs`, `/api/statuses`, `/api/health` | run log, the lifecycle map, liveness |
+
+Measured on a copy of my real 428-job tracker (SQLite, one uvicorn worker, Windows laptop): 200 requests from 16 threads across jobs, summary, activity and search, all 200, p50 139 ms, p95 283 ms. Local checks, not a benchmark.
+
 The schema migrates itself when any command opens the database. `summary` shows each run's trigger (`manual` or `worker`) and the error of any failed run.
 
 LLM tailoring (optional): set `GEMINI_API_KEY` and/or `ANTHROPIC_API_KEY`. The chain order comes from `JOBAGENT_LLM_CHAIN` (default `gemini,claude`); models come from `JOBAGENT_GEMINI_MODEL` and `JOBAGENT_CLAUDE_MODEL`.
@@ -205,7 +229,8 @@ pytest -q && ruff check .
 - [x] SQLite / Postgres store: status lifecycle with history, run log, CSV import and export
 - [x] Alembic migrations + scheduled worker (daily slot, catch-up, retries, single-runner lease)
 - [x] Telegram daily digest (summary after each run, alert when the worker gives up for the day)
-- [ ] Web dashboard
+- [x] Dashboard API: jobs, history, status changes with lifecycle rules, funnel, activity, runs (FastAPI, token-guarded off loopback)
+- [ ] Web dashboard UI (Next.js, Neo-Swiss) on that API
 - [ ] Optional auto-apply behind a flag, only on low-risk portals, never LinkedIn
 
 ## Known limitations
@@ -224,5 +249,8 @@ pytest -q && ruff check .
 - Telegram delivery isn't recorded in the run log: a failed send is in the worker's log only (`notify` resends a day's digest).
 - A manual `run` doesn't take the worker's lease, so starting one by hand while the worker is mid-run can tailor the same job twice.
 - A job is new again if its company *and* title change *and* its URL does too.
+- The funnel counts a job at a stage if it ever had that status or a later one; rejected and withdrawn count as applied (a CSV import keeps only the latest status). Older free-form statuses such as `linkedin-handoff` count as tracked only.
+- Activity buckets status changes by your local day, but "new" uses the stored first-seen date, which the pipeline records in UTC.
+- The API has one shared token, not user accounts. It is meant for one person on their own machine or behind their own proxy.
 - Only the top `--limit` jobs (30) of a run are recorded, so lower-ranked jobs are reconsidered the next day, the same as with the CSV.
 - A resume that doesn't fit two pages at 9 pt is left longer and flagged in the digest, not cut.

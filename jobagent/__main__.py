@@ -8,6 +8,7 @@
     python -m jobagent export-csv tracker.csv --db ...
     python -m jobagent worker --profile profile.yaml --db ... --at 09:00 --tz Asia/Kolkata [--once]
     python -m jobagent notify out/2026-12-20/digest.json [--dry-run]   # (re)send a digest to Telegram
+    python -m jobagent serve --db ... [--port 8000]          # JSON API for the dashboard, /docs for OpenAPI
 
 `run` and `worker` take --telegram to send the digest (and, for the worker, a give-up alert) to the chat
 in $TELEGRAM_CHAT_ID through the bot in $TELEGRAM_BOT_TOKEN.
@@ -105,6 +106,13 @@ def main(argv: list[str] | None = None) -> None:
     n.add_argument("digest", type=Path, help="out/<date>/digest.json (digest.md is accepted too)")
     n.add_argument("--dry-run", action="store_true", help="print the message instead of sending it")
 
+    v = sub.add_parser("serve", parents=[db], help="JSON API over the tracker for the web dashboard")
+    v.add_argument("--host", default="127.0.0.1",
+                   help="bind address (default 127.0.0.1; any other needs $JOBAGENT_API_TOKEN)")
+    v.add_argument("--port", type=int, default=8000)
+    v.add_argument("--origin", action="append", dest="origins",
+                   help="browser origin allowed to call the API (repeatable; default the Next.js dev server)")
+
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -130,6 +138,16 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.cmd == "worker":
         _worker(args)
+        return
+
+    if args.cmd == "serve":
+        if not args.db:
+            sys.exit("give --db or set JOBAGENT_DB_URL")
+        try:
+            from jobagent.api import DEFAULT_ORIGINS, serve
+        except ImportError:
+            sys.exit('the API needs: pip install -e ".[db,api]"')
+        serve(args.db, args.host, args.port, tuple(args.origins or DEFAULT_ORIGINS))
         return
 
     store = _store(args)

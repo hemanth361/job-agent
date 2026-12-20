@@ -101,6 +101,24 @@ class StatusError(ValueError):
     pass
 
 
+class JobNotFound(StatusError):
+    pass
+
+
+class TransitionError(StatusError):
+    """The job exists, but the lifecycle doesn't allow this move (or it is already there)."""
+
+
+# A job has reached a stage if it ever had that status or a later one, so the funnel never widens.
+# Rejected and withdrawn are only reachable after applying, so they count as applied: a CSV import keeps
+# just each job's latest status, and without this its rejections would never have been applied for.
+LADDER = ("tailored", "applied", "interviewing", "offer")
+AFTER_APPLYING = ("rejected", "withdrawn")
+ANSWERS = ("interviewing", "offer", "rejected")
+SORTS = {"score": jobs_t.c.score, "updated": jobs_t.c.updated_at, "first_seen": jobs_t.c.first_seen,
+         "company": func.lower(jobs_t.c.company)}
+
+
 def engine_url(url: str) -> str:
     """postgresql://… -> psycopg 3 driver; a bare file path -> SQLite."""
     if url.startswith(("postgresql://", "postgres://")):
@@ -148,9 +166,13 @@ def migrate(engine, revision: str = "head") -> str | None:
 
 
 class Store:
-    def __init__(self, url: str):
-        self.engine = create_engine(engine_url(url), future=True)
-        migrate(self.engine)
+    def __init__(self, url: str | None = None, *, engine=None):
+        """Open a URL (migrating it), or borrow an engine someone already migrated (the API, per request)."""
+        self._owns_engine = engine is None
+        if engine is None:
+            engine = create_engine(engine_url(url), future=True)
+            migrate(engine)
+        self.engine = engine
         self.trigger = "manual"  # the worker sets "worker" so the run log says who started each run
         self.conn = self.engine.connect()
         self.tx = self.conn.begin()
@@ -187,7 +209,8 @@ class Store:
         if self.tx.is_active:
             self.tx.rollback()
         self.conn.close()
-        self.engine.dispose()
+        if self._owns_engine:
+            self.engine.dispose()
 
     # --- what the CSV can't do -------------------------------------------------------------
     def record_run(self, started_at: datetime, fetched: int, relevant: int, tailored: int,
@@ -242,7 +265,7 @@ class Store:
         rows = self.conn.execute(select(jobs_t).where(jobs_t.c.key.startswith(ref, autoescape=True))
                                  ).mappings().all()
         if not rows:
-            raise StatusError(f"no job with key {ref}")
+            raise JobNotFound(f"no job with key {ref}")
         if len(rows) > 1:
             raise StatusError(f"{ref} matches {len(rows)} jobs; give more of the key")
         return dict(rows[0])
@@ -254,11 +277,11 @@ class Store:
         job = self.resolve(ref)
         current = job["status"]
         if current == status:
-            raise StatusError(f"{job['company']} is already {status}")
+            raise TransitionError(f"{job['company']} is already {status}")
         allowed = TRANSITIONS.get(current)
         if allowed is not None and status not in allowed and not force:
             options = ", ".join(sorted(allowed)) or "nothing (final status)"
-            raise StatusError(f"{job['company']} is {current}; it can move to {options}. Use --force to override")
+            raise TransitionError(f"{job['company']} is {current}; it can move to {options}. Use --force to override")
         at = now()
         self.conn.execute(update(jobs_t).where(jobs_t.c.key == job["key"]).values(status=status, updated_at=at))
         self.conn.execute(insert(events_t).values(job_key=job["key"], at=at, status=status,
@@ -275,6 +298,56 @@ class Store:
     def counts(self) -> Counter:
         return Counter(dict(self.conn.execute(
             select(jobs_t.c.status, func.count()).group_by(jobs_t.c.status)).all()))
+
+    # --- what the dashboard reads ------------------------------------------------------------
+    def list_jobs(self, statuses: list[str] | None = None, q: str = "", min_score: float | None = None,
+                  remote: bool | None = None, sort: str = "score", descending: bool = True,
+                  limit: int = 50, offset: int = 0) -> tuple[int, list[dict]]:
+        """One page of jobs and how many match in all. Unscored jobs sort last either way; key breaks ties."""
+        if sort not in SORTS:
+            raise ValueError(f"sort by one of: {', '.join(SORTS)}")
+        cond = []
+        if statuses:
+            cond.append(jobs_t.c.status.in_(statuses))
+        if q := q.strip().lower():
+            cond.append(func.lower(jobs_t.c.company).contains(q, autoescape=True)
+                        | func.lower(jobs_t.c.title).contains(q, autoescape=True))
+        if min_score is not None:
+            cond.append(jobs_t.c.score >= min_score)
+        if remote is not None:
+            cond.append(jobs_t.c.remote == remote)
+        total = self.conn.execute(select(func.count()).select_from(jobs_t).where(*cond)).scalar_one()
+        col = SORTS[sort]
+        order = (col.desc() if descending else col.asc()).nulls_last()
+        rows = self.conn.execute(select(jobs_t).where(*cond).order_by(order, jobs_t.c.key)
+                                 .limit(limit).offset(offset)).mappings().all()
+        return total, [dict(r) for r in rows]
+
+    def funnel(self) -> list[dict]:
+        """Jobs tracked, then jobs that reached each LADDER stage (ever, so a later rejection still counts)."""
+        out = [{"stage": "tracked", "jobs": self.conn.execute(select(func.count()).select_from(jobs_t)).scalar_one()}]
+        for i, stage in enumerate(LADDER):
+            reached = LADDER[i:] + (AFTER_APPLYING if i <= LADDER.index("applied") else ())
+            n = self.conn.execute(select(func.count(func.distinct(events_t.c.job_key)))
+                                  .where(events_t.c.status.in_(reached))).scalar_one()
+            out.append({"stage": stage, "jobs": n})
+        return out
+
+    def answered(self) -> int:
+        """Applied jobs that got any answer: an interview, an offer or a rejection (all imply applying)."""
+        return self.conn.execute(select(func.count(func.distinct(events_t.c.job_key)))
+                                 .where(events_t.c.status.in_(ANSWERS))).scalar_one()
+
+    def activity(self, since: datetime, tz: str = "UTC") -> dict[date, Counter]:
+        """Per local day since `since`: jobs first seen ("new") and each status set that day."""
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo(tz)
+        days: dict[date, Counter] = {}
+        for at, status in self.conn.execute(select(events_t.c.at, events_t.c.status).where(events_t.c.at >= since)):
+            days.setdefault(utc(at).astimezone(zone).date(), Counter())[status] += 1
+        for (first,) in self.conn.execute(select(jobs_t.c.first_seen).where(jobs_t.c.first_seen >= since.date())):
+            days.setdefault(first, Counter())["new"] += 1
+        return days
 
     def runs(self, limit: int = 10) -> list[dict]:
         return [dict(r) for r in self.conn.execute(
