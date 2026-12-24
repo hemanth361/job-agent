@@ -111,7 +111,10 @@ def main(argv: list[str] | None = None) -> None:
                    help="bind address (default 127.0.0.1; any other needs $JOBAGENT_API_TOKEN)")
     v.add_argument("--port", type=int, default=8000)
     v.add_argument("--origin", action="append", dest="origins",
-                   help="browser origin allowed to call the API (repeatable; default the Next.js dev server)")
+                   help="browser origin allowed to call the API (repeatable; default the dashboard dev server)")
+    v.add_argument("--web", type=Path, default=None,
+                   help="built dashboard to serve at / (default web/dist of this checkout, when built)")
+    v.add_argument("--no-web", action="store_true", help="serve the API only")
 
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -144,10 +147,14 @@ def main(argv: list[str] | None = None) -> None:
         if not args.db:
             sys.exit("give --db or set JOBAGENT_DB_URL")
         try:
-            from jobagent.api import DEFAULT_ORIGINS, serve
+            from jobagent.api import DEFAULT_ORIGINS, WEB_DIST, serve
         except ImportError:
             sys.exit('the API needs: pip install -e ".[db,api]"')
-        serve(args.db, args.host, args.port, tuple(args.origins or DEFAULT_ORIGINS))
+        web = None if args.no_web else args.web or (WEB_DIST if (WEB_DIST / "index.html").is_file() else None)
+        if web is not None and not (web / "index.html").is_file():
+            sys.exit(f"no built dashboard in {web}: run `npm ci && npm run build` in web/, or pass --no-web")
+        print(f"dashboard: http://{args.host}:{args.port}/" if web else "API only (no built dashboard found)")
+        serve(args.db, args.host, args.port, tuple(args.origins or DEFAULT_ORIGINS), web)
         return
 
     store = _store(args)

@@ -279,5 +279,55 @@ def test_cli_serve_needs_a_db(monkeypatch):
 def test_cli_serve_passes_options_through(monkeypatch, db_url):  # noqa: F811
     called = {}
     monkeypatch.setattr(api, "serve", lambda *a: called.setdefault("args", a))
-    main(["serve", "--db", db_url, "--port", "8123", "--origin", "http://127.0.0.1:4000"])
-    assert called["args"] == (db_url, "127.0.0.1", 8123, ("http://127.0.0.1:4000",))
+    main(["serve", "--db", db_url, "--port", "8123", "--origin", "http://127.0.0.1:4000", "--no-web"])
+    assert called["args"] == (db_url, "127.0.0.1", 8123, ("http://127.0.0.1:4000",), None)
+
+
+# ---- the built dashboard, served at / ---------------------------------------------------
+
+@pytest.fixture
+def web(tmp_path):
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text('<!doctype html><script type="module" src="/assets/app.js"></script>')
+    (tmp_path / "assets" / "app.js").write_text("console.log('dashboard')")
+    return tmp_path
+
+
+def test_dashboard_is_served_next_to_the_api_with_a_strict_csp(db_url, keys, web):  # noqa: F811
+    with TestClient(api.create_app(db_url, web_dir=web)) as c:
+        page = c.get("/")
+        assert page.status_code == 200 and "assets/app.js" in page.text
+        csp = page.headers["content-security-policy"]
+        assert "script-src 'self'" in csp and "connect-src 'self'" in csp and "frame-ancestors 'none'" in csp
+        assert page.headers["x-content-type-options"] == "nosniff"
+        assert c.get("/assets/app.js").headers["content-type"].startswith("text/javascript")
+        jobs = c.get("/api/jobs")  # routes declared before the mount still win
+        assert jobs.status_code == 200 and jobs.json()["total"] == 5
+        assert "content-security-policy" not in jobs.headers
+        assert c.get("/docs").status_code == 200 and "content-security-policy" not in c.get("/docs").headers
+        assert c.get("/missing.js").status_code == 404
+
+
+def test_the_page_is_public_but_its_data_needs_the_token(db_url, keys, web):  # noqa: F811
+    with TestClient(api.create_app(db_url, token=TOKEN, web_dir=web)) as c:
+        assert c.get("/").status_code == 200  # the page holds no data
+        assert c.get("/api/summary").status_code == 401
+        assert c.get("/api/summary", headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 200
+
+
+def test_an_unbuilt_dashboard_fails_loudly(db_url, tmp_path):  # noqa: F811
+    with pytest.raises(FileNotFoundError, match="npm run build"):
+        api.create_app(db_url, web_dir=tmp_path)
+
+
+def test_cli_serves_the_built_dashboard_when_there_is_one(monkeypatch, db_url, web, tmp_path):  # noqa: F811
+    called = {}
+    monkeypatch.setattr(api, "serve", lambda *a: called.setdefault("args", a))
+    monkeypatch.setattr(api, "WEB_DIST", web)
+    main(["serve", "--db", db_url])
+    assert called.pop("args")[-1] == web
+    monkeypatch.setattr(api, "WEB_DIST", tmp_path / "not-built")
+    main(["serve", "--db", db_url])
+    assert called.pop("args")[-1] is None  # API only, as before the dashboard existed
+    with pytest.raises(SystemExit, match="npm run build"):
+        main(["serve", "--db", db_url, "--web", str(tmp_path / "nope")])

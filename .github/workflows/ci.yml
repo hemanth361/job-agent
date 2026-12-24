@@ -36,3 +36,33 @@ jobs:
       - run: pip install -e ".[dev,db,api]"
       - run: ruff check .
       - run: pytest -q -rs
+
+  dashboard:
+    runs-on: ubuntu-latest
+    env:
+      JOBAGENT_E2E: "1" # a missing build or browser fails the job instead of skipping the tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: npm ci
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - run: npm test
+        working-directory: web
+      - run: pip install -e ".[dev,db,api,e2e]"
+      - run: playwright install --with-deps chromium
+      - run: pytest -q tests/test_dashboard.py --tracing retain-on-failure --output test-results
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-traces
+          path: test-results

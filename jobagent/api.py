@@ -7,6 +7,9 @@ rules (scored -> tailored -> applied -> interviewing -> offer, illegal jumps nee
 
 It binds to 127.0.0.1. Set JOBAGENT_API_TOKEN to require `Authorization: Bearer <token>` on every route
 but /api/health; `serve` refuses any other host without one, because the tracker is personal data.
+
+With the dashboard built (`cd web && npm ci && npm run build`), `serve` also serves it at / from web/dist, same
+origin as the API, so the browser needs no CORS and the token never leaves this host.
 """
 
 import hmac
@@ -14,6 +17,7 @@ import os
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -35,7 +39,11 @@ from jobagent.store import (
     utc,
 )
 
-DEFAULT_ORIGINS = ("http://127.0.0.1:3000", "http://localhost:3000")  # the Next.js dev server
+DEFAULT_ORIGINS = ("http://127.0.0.1:3000", "http://localhost:3000")  # the dashboard's Vite dev server
+WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"  # a source checkout's built dashboard
+# The built dashboard loads only its own scripts and styles and talks only to this origin.
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+       "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 TOKEN_ENV = "JOBAGENT_API_TOKEN"
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
@@ -136,7 +144,8 @@ def make_engine(url: str):
     return create_engine(full, future=True, connect_args=args)
 
 
-def create_app(db_url: str, token: str | None = None, origins: tuple[str, ...] = DEFAULT_ORIGINS) -> FastAPI:
+def create_app(db_url: str, token: str | None = None, origins: tuple[str, ...] = DEFAULT_ORIGINS,
+               web_dir: Path | None = None) -> FastAPI:
     engine = make_engine(db_url)
     migrate(engine)
 
@@ -149,6 +158,15 @@ def create_app(db_url: str, token: str | None = None, origins: tuple[str, ...] =
                   description="Jobs, their status history and run log from the jobagent tracker.")
     app.add_middleware(CORSMiddleware, allow_origins=list(origins), allow_methods=["GET", "POST"],
                        allow_headers=["Authorization", "Content-Type"])
+
+    @app.middleware("http")
+    async def headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        if not request.url.path.startswith(("/api/", "/docs", "/redoc", "/openapi.json")):
+            response.headers.setdefault("Content-Security-Policy", CSP)  # /docs loads Swagger UI from a CDN
+        return response
 
     def authorized(request: Request) -> None:
         if not token:
@@ -250,6 +268,22 @@ def create_app(db_url: str, token: str | None = None, origins: tuple[str, ...] =
     def runs(db: Db, limit: Annotated[int, Query(ge=1, le=100)] = 20) -> list[RunOut]:
         return [_run(r) for r in db.runs(limit)]
 
+    if web_dir is not None:
+        if not (web_dir / "index.html").is_file():
+            raise FileNotFoundError(f"no built dashboard in {web_dir}: run `npm ci && npm run build` in web/")
+        import mimetypes
+
+        from fastapi.staticfiles import StaticFiles
+
+        # Python reads these from the Windows registry, where .js can be text/plain; with nosniff a browser
+        # then refuses to run the dashboard's module script. Pin the ones the build emits.
+        for ext, kind in ((".js", "text/javascript"), (".css", "text/css"), (".svg", "image/svg+xml")):
+            mimetypes.add_type(kind, ext)
+
+        # Mounted last, so every /api route above wins. The page itself holds no data: it needs the token
+        # (when one is set) for every call it makes.
+        app.mount("/", StaticFiles(directory=web_dir, html=True), name="dashboard")
+
     return app
 
 
@@ -258,10 +292,11 @@ def check_bind(host: str, token: str | None) -> None:
         raise SystemExit(f"refusing to serve the tracker on {host} without {TOKEN_ENV} set")
 
 
-def serve(db_url: str, host: str = "127.0.0.1", port: int = 8000, origins: tuple[str, ...] = DEFAULT_ORIGINS):
+def serve(db_url: str, host: str = "127.0.0.1", port: int = 8000, origins: tuple[str, ...] = DEFAULT_ORIGINS,
+          web_dir: Path | None = None):
     import uvicorn
 
     token = os.environ.get(TOKEN_ENV) or None
     check_bind(host, token)
-    uvicorn.run(create_app(db_url, token, origins), host=host, port=port)
+    uvicorn.run(create_app(db_url, token, origins, web_dir), host=host, port=port)
 

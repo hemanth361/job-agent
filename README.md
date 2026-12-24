@@ -29,8 +29,10 @@ flowchart LR
     DG -->|digest.json| TG[Telegram bot<br/>summary to your chat<br/>alert when retries run out]
     W -.->|gave up today| TG
     ST <-->|jobs · history · funnel · runs<br/>status changes, same lifecycle rules| API[jobagent serve<br/>FastAPI JSON API]
-    API --> UI[dashboard<br/>Next.js, next]
+    API --> UI[web dashboard<br/>React, same origin]
 ```
+
+![Dashboard: funnel, 30-day activity and the job list (fictional demo data)](docs/dashboard.png)
 
 ## How it works
 
@@ -144,6 +146,17 @@ Eighth check (2026-12-20), the Telegram digest, built from a live run (no LLM):
 | Deliberately broken versions of the new code | 2 of the first 6 survived (token left in connection-error messages; a job exactly at 70 dropped); tests tightened, then 7 of 7 caught |
 | Real delivery to Telegram | not yet: needs a bot token. All HTTP behaviour is tested with scripted replies |
 
+Ninth check (2026-12-24), the web dashboard, driven by headless Chromium on a Windows laptop:
+
+| Metric | Value |
+|---|---|
+| Copy of my real tracker, served by `jobagent serve` | 446 jobs; funnel, total and three status tabs all equal to the API's numbers; 0 console errors |
+| Page load to 50 rows drawn (20 loads, local) | p50 71 ms, max 169 ms |
+| Script size | 162 kB (52 kB gzipped), no third-party requests; the CSP allows none |
+| Browser tests | 13, against a real server and SQLite file (one cuts the API off on purpose) |
+| Deliberately broken versions of the UI | 7 of 7 caught (unsafe link, lost keyboard focus, stale panels, always-forced move, ...) |
+| Bugs found on the way | a posting's `javascript:` URL would have become a link; "Clear" lost to a search still being typed; the "Open posting" button was squashed in a full panel. All fixed, each with a test |
+
 ### What the evidence guard catches
 
 | Draft says | Verdict |
@@ -189,7 +202,21 @@ python -m jobagent run --profile profile.yaml --out out --telegram
 python -m jobagent worker --profile profile.yaml --out out --once --telegram
 ```
 
-Dashboard API (the web UI is next on the roadmap):
+Web dashboard (optional, needs Node 18+ once to build it):
+
+```bash
+pip install -e ".[db,api]"
+cd web && npm ci && npm run build && cd ..
+python -m jobagent serve --db jobs.db               # open http://127.0.0.1:8000
+```
+
+Funnel, activity, filters that live in the URL, and a panel per job with its history and allowed moves. An illegal move shows the API's reason and needs a second click to force. With `JOBAGENT_API_TOKEN` set, the page asks for the token and keeps it in that tab only.
+
+![Job panel: details, allowed moves and status history (fictional demo data)](docs/dashboard-job.png)
+
+For UI work, run `npm run dev` in `web/` next to `jobagent serve`; it proxies `/api`.
+
+The API behind it:
 
 ```bash
 pip install -e ".[db,api]"
@@ -218,6 +245,14 @@ LLM tailoring (optional): set `GEMINI_API_KEY` and/or `ANTHROPIC_API_KEY`. The c
 pytest -q && ruff check .
 ```
 
+Browser tests (skipped unless the dashboard is built and these are installed):
+
+```bash
+pip install -e ".[dev,db,api,e2e]" && playwright install chromium
+cd web && npm test && npm run build && cd ..
+JOBAGENT_E2E=1 pytest -q tests/test_dashboard.py    # =1 fails instead of skipping
+```
+
 ## Roadmap
 
 - [x] Discover → score → tailor → digest, with an LLM failover chain and a fact guard
@@ -230,7 +265,7 @@ pytest -q && ruff check .
 - [x] Alembic migrations + scheduled worker (daily slot, catch-up, retries, single-runner lease)
 - [x] Telegram daily digest (summary after each run, alert when the worker gives up for the day)
 - [x] Dashboard API: jobs, history, status changes with lifecycle rules, funnel, activity, runs (FastAPI, token-guarded off loopback)
-- [ ] Web dashboard UI (Next.js, Neo-Swiss) on that API
+- [x] Web dashboard on that API (React + Vite, static files served by `jobagent serve`; no Node server to run)
 - [ ] Optional auto-apply behind a flag, only on low-risk portals, never LinkedIn
 
 ## Known limitations
@@ -251,6 +286,8 @@ pytest -q && ruff check .
 - A job is new again if its company *and* title change *and* its URL does too.
 - The funnel counts a job at a stage if it ever had that status or a later one; rejected and withdrawn count as applied (a CSV import keeps only the latest status). Older free-form statuses such as `linkedin-handoff` count as tracked only.
 - Activity buckets status changes by your local day, but "new" uses the stored first-seen date, which the pipeline records in UTC.
+- The dashboard has no tab for free-form statuses from an imported CSV (`linkedin-handoff`, for example); those jobs are under All and in search.
+- The dashboard doesn't refresh itself: reload to see what a worker run added.
 - The API has one shared token, not user accounts. It is meant for one person on their own machine or behind their own proxy.
 - Only the top `--limit` jobs (30) of a run are recorded, so lower-ranked jobs are reconsidered the next day, the same as with the CSV.
 - A resume that doesn't fit two pages at 9 pt is left longer and flagged in the digest, not cut.

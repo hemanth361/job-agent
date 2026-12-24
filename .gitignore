@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 out/
+test-results/
 profile.yaml
 *.docx
 *.pdf
